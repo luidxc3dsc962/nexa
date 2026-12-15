@@ -367,3 +367,23 @@ body.authed .shell { display: block; }
   .chat-head .back { display: inline-flex; }
   .toasts { bottom: 90px; }
 }
+
+/* ---------- idioma y traducción ---------- */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.lang-slot { padding: 10px 10px 0; }
+.lang-picker { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.lang-picker .ic, .lang-picker svg { width: 18px; height: 18px; }
+.lang-picker select {
+  background: var(--card, #141826); color: inherit; border: 1px solid var(--line); border-radius: 8px;
+  padding: 6px 8px; font: inherit; cursor: pointer;
+}
+.auth-lang { display: flex; justify-content: center; margin-top: 14px; }
+.tr-btn { display: inline; margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.tr-btn:hover { color: inherit; }
+.msg .tr-btn { margin-left: 0; font-size: 11px; }
+.tr-note { font-size: 11px; }
+.bio .tr-btn, .comment .tr-btn { display: inline-block; }
+@media (max-width: 1100px) {
+  .lang-slot { padding: 10px 0 0; }
+  .lang-slot .lang-picker select { width: 52px; padding: 6px 2px; }
+}

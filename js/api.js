@@ -13,6 +13,7 @@
   const MAX_MB = 50;
   const DEMO_MAX_MB = 25;
   const USERNAME_RE = /^[a-z0-9._]{3,24}$/;
+  const T = (k, v) => (window.NexaI18n ? window.NexaI18n.t(k, v) : k);
   const PROFILE_FIELDS = ["username", "full_name", "bio", "avatar_url", "song_title", "song_artist", "song_url"];
 
   // ---------- utilidades comunes ----------
@@ -25,29 +26,29 @@
 
   function validateUsername(u) {
     if (!USERNAME_RE.test(u)) {
-      throw new Error("El nombre de usuario debe tener de 3 a 24 caracteres: letras, números, punto o guion bajo.");
+      throw new Error(T("e_username"));
     }
   }
 
   function mediaTypeOf(file) {
     if (file.type.startsWith("video/")) return "video";
     if (file.type.startsWith("image/")) return "image";
-    throw new Error("Solo se permiten fotos o videos.");
+    throw new Error(T("e_only_media"));
   }
 
   function checkFile(file, maxMb = MAX_MB) {
-    if (!file) throw new Error("Elige una foto o un video.");
-    if (file.size > maxMb * 1024 * 1024) throw new Error(`El archivo supera ${maxMb} MB.`);
+    if (!file) throw new Error(T("e_choose_media"));
+    if (file.size > maxMb * 1024 * 1024) throw new Error(T("e_file_big", { mb: maxMb }));
     return mediaTypeOf(file);
   }
 
   function checkImage(file, maxMb) {
-    if (checkFile(file, maxMb) !== "image") throw new Error("La foto de perfil debe ser una imagen.");
+    if (checkFile(file, maxMb) !== "image") throw new Error(T("e_avatar_image"));
   }
 
   function checkAudio(file, maxMb = 20) {
-    if (!file.type.startsWith("audio/")) throw new Error("La música debe ser un archivo de audio.");
-    if (file.size > maxMb * 1024 * 1024) throw new Error(`El audio supera ${maxMb} MB.`);
+    if (!file.type.startsWith("audio/")) throw new Error(T("e_audio"));
+    if (file.size > maxMb * 1024 * 1024) throw new Error(T("e_audio_big", { mb: maxMb }));
   }
 
   function groupStories(rows, me) {
@@ -80,17 +81,17 @@
       const s = document.createElement("script");
       s.src = src;
       s.onload = resolve;
-      s.onerror = () => reject(new Error("No se pudo cargar Supabase. Revisa tu conexión a internet."));
+      s.onerror = () => reject(new Error(T("e_supabase")));
       document.head.appendChild(s);
     });
   }
 
   const AUTH_ERRORS = {
-    "Invalid login credentials": "Correo o contraseña incorrectos.",
-    "Email not confirmed": "Confirma tu correo antes de iniciar sesión.",
-    "User already registered": "Ya existe una cuenta con ese correo.",
+    "Invalid login credentials": "e_login",
+    "Email not confirmed": "e_not_confirmed",
+    "User already registered": "e_registered",
   };
-  const translate = (msg) => AUTH_ERRORS[msg] || msg;
+  const translate = (msg) => (AUTH_ERRORS[msg] ? T(AUTH_ERRORS[msg]) : msg);
 
   // ======================================================================
   // Motor Supabase
@@ -98,7 +99,7 @@
   function supabaseApi(sb) {
     let user = null;
     const uid = () => {
-      if (!user) throw new Error("Inicia sesión primero.");
+      if (!user) throw new Error(T("e_login_first"));
       return user.id;
     };
     const ok = ({ data, error }) => {
@@ -155,7 +156,7 @@
         username = normalizeUsername(username);
         validateUsername(username);
         const taken = ok(await sb.from("profiles").select("id").eq("username", username).maybeSingle());
-        if (taken) throw new Error("Ese nombre de usuario ya está en uso.");
+        if (taken) throw new Error(T("e_username_taken"));
         const data = ok(await sb.auth.signUp({
           email: String(email).trim(),
           password,
@@ -191,7 +192,7 @@
         if (avatarFile) { checkImage(avatarFile); p.avatar_url = await upload(avatarFile, "avatars"); }
         if (songFile) { checkAudio(songFile); p.song_url = await upload(songFile, "music"); }
         const r = await sb.from("profiles").update(p).eq("id", uid()).select(PROFILE).single();
-        if (r.error?.code === "23505") throw new Error("Ese nombre de usuario ya está en uso.");
+        if (r.error?.code === "23505") throw new Error(T("e_username_taken"));
         return ok(r);
       },
       async searchProfiles(q) {
@@ -227,7 +228,7 @@
       // ----- publicaciones y reels -----
       async createPost({ file, caption, isReel }) {
         const media_type = checkFile(file);
-        if (isReel && media_type !== "video") throw new Error("Los reels deben ser videos.");
+        if (isReel && media_type !== "video") throw new Error(T("e_reel_video"));
         const media_url = await upload(file, "posts");
         return ok(await sb.from("posts").insert({
           user_id: uid(), media_url, media_type, is_reel: !!isReel, caption: String(caption || "").slice(0, 2200),
@@ -275,7 +276,7 @@
       },
       async addComment(postId, body) {
         body = String(body || "").trim().slice(0, 500);
-        if (!body) throw new Error("Escribe un comentario.");
+        if (!body) throw new Error(T("e_write_comment"));
         return ok(await sb.from("comments").insert({ post_id: postId, user_id: uid(), body }).select(COMMENT).single());
       },
 
@@ -307,7 +308,7 @@
       },
       async sendMessage(otherId, body) {
         body = String(body || "").trim().slice(0, 2000);
-        if (!body) throw new Error("Escribe un mensaje.");
+        if (!body) throw new Error(T("e_write_message"));
         return ok(await sb.from("messages").insert({ sender_id: uid(), receiver_id: otherId, body }).select("*").single());
       },
       async markRead(otherId) {
@@ -466,7 +467,7 @@
 
     const listeners = new Set();
     const now = () => new Date().toISOString();
-    const uid = () => { if (!me) throw new Error("Inicia sesión primero."); return me; };
+    const uid = () => { if (!me) throw new Error(T("e_login_first")); return me; };
     const findUser = (id) => s.users.find((u) => u.id === id);
     const pub = (u) => u ? {
       id: u.id, username: u.username, full_name: u.full_name || "", bio: u.bio || "", avatar_url: u.avatar_url || "",
@@ -510,9 +511,9 @@
         email = String(email || "").trim().toLowerCase();
         username = normalizeUsername(username);
         validateUsername(username);
-        if (String(password || "").length < 6) throw new Error("La contraseña debe tener al menos 6 caracteres.");
-        if (s.users.some((u) => u.email === email)) throw new Error("Ya existe una cuenta con ese correo.");
-        if (s.users.some((u) => u.username === username)) throw new Error("Ese nombre de usuario ya está en uso.");
+        if (String(password || "").length < 6) throw new Error(T("password_short"));
+        if (s.users.some((u) => u.email === email)) throw new Error(T("e_registered"));
+        if (s.users.some((u) => u.username === username)) throw new Error(T("e_username_taken"));
         const u = { id: uuid(), email, password, username, full_name: "", bio: "", avatar_url: "", song_title: "", song_artist: "", song_url: "", created_at: now() };
         s.users.push(u);
         for (const sid of SEED_IDS) s.follows.push({ follower_id: u.id, following_id: sid, created_at: now() });
@@ -526,7 +527,7 @@
       async signIn({ email, password }) {
         email = String(email || "").trim().toLowerCase();
         const u = s.users.find((x) => x.email === email && x.password && x.password === password);
-        if (!u) throw new Error("Correo o contraseña incorrectos.");
+        if (!u) throw new Error(T("e_login"));
         me = u.id;
         localStorage.setItem(SESSION_KEY, me);
         return { id: me };
@@ -542,7 +543,7 @@
         if (p.username !== undefined) {
           p.username = normalizeUsername(p.username);
           validateUsername(p.username);
-          if (s.users.some((x) => x.username === p.username && x.id !== u.id)) throw new Error("Ese nombre de usuario ya está en uso.");
+          if (s.users.some((x) => x.username === p.username && x.id !== u.id)) throw new Error(T("e_username_taken"));
         }
         if (avatarFile) { checkImage(avatarFile, 5); p.avatar_url = await fileToDataUrl(avatarFile); }
         if (songFile) { checkAudio(songFile, 15); p.song_url = await fileToDataUrl(songFile); }
@@ -583,7 +584,7 @@
 
       async createPost({ file, caption, isReel }) {
         const media_type = checkFile(file, DEMO_MAX_MB);
-        if (isReel && media_type !== "video") throw new Error("Los reels deben ser videos.");
+        if (isReel && media_type !== "video") throw new Error(T("e_reel_video"));
         const p = { id: uuid(), user_id: uid(), media_url: await fileToDataUrl(file), media_type, is_reel: !!isReel,
           caption: String(caption || "").slice(0, 2200), created_at: now() };
         s.posts.push(p);
@@ -629,7 +630,7 @@
       },
       async addComment(postId, body) {
         body = String(body || "").trim().slice(0, 500);
-        if (!body) throw new Error("Escribe un comentario.");
+        if (!body) throw new Error(T("e_write_comment"));
         const c = { id: uuid(), post_id: postId, user_id: uid(), body, created_at: now() };
         s.comments.push(c);
         const p = s.posts.find((x) => x.id === postId);
@@ -663,8 +664,8 @@
       },
       async sendMessage(otherId, body) {
         body = String(body || "").trim().slice(0, 2000);
-        if (!body) throw new Error("Escribe un mensaje.");
-        if (!findUser(otherId)) throw new Error("Esa cuenta no existe.");
+        if (!body) throw new Error(T("e_write_message"));
+        if (!findUser(otherId)) throw new Error(T("e_account_missing"));
         const msg = { id: uuid(), sender_id: uid(), receiver_id: otherId, body, created_at: now(), read_at: null };
         s.messages.push(msg);
         await save();

@@ -21,21 +21,37 @@
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
-  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const I18N = window.NexaI18n;
+  const t = (k, v) => I18N.t(k, v);
+  const trButton = () => `<button type="button" class="link tr-btn" data-tr>${t("see_translation")}</button>`;
+  const statHtml = (key, n) => esc(t(key, { n })).replace(String(n), `<strong>${n}</strong>`);
+  function setLikes(art, p) {
+    $$("[data-likes]", art).forEach((el) => { el.textContent = p.like_count; });
+    $$("[data-likes-text]", art).forEach((el) => { el.textContent = t("likes_count", { n: p.like_count }); });
+  }
+  function langPicker() {
+    return `<label class="lang-picker">${icon("globe")}<span class="sr-only">${t("language")}</span>
+      <select data-lang aria-label="${t("language")}">${Object.entries(I18N.LANGS).map(([c, n]) =>
+        `<option value="${c}" ${c === I18N.lang ? "selected" : ""}>${n}</option>`).join("")}</select></label>`;
+  }
+  function bindLangPicker(root, after) {
+    $$("[data-lang]", root).forEach((sel) => sel.addEventListener("change", () => { I18N.setLang(sel.value); after(); }));
+  }
 
   function timeAgo(iso) {
     const sec = Math.max(1, (Date.now() - new Date(iso).getTime()) / 1000);
-    if (sec < 60) return "ahora";
+    if (sec < 60) return t("now");
     const min = sec / 60;
-    if (min < 60) return `${Math.floor(min)} min`;
+    if (min < 60) return `${Math.floor(min)} ${t("min")}`;
     const h = min / 60;
-    if (h < 24) return `${Math.floor(h)} h`;
+    if (h < 24) return `${Math.floor(h)} ${t("hour")}`;
     const d = h / 24;
-    if (d < 7) return `${Math.floor(d)} d`;
-    return new Date(iso).toLocaleDateString("es", { day: "numeric", month: "short" });
+    if (d < 7) return `${Math.floor(d)} ${t("day")}`;
+    return new Date(iso).toLocaleDateString(I18N.lang, { day: "numeric", month: "short" });
   }
 
   const ICON = {
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
     home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     reels: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M3 8h18M8 3l3 5M14 3l3 5"/><path d="m10 11.5 4.5 2.5-4.5 2.5z"/>',
@@ -77,8 +93,8 @@
     return `<div class="empty"><h2>${esc(title)}</h2>${text ? `<p class="muted">${esc(text)}</p>` : ""}${extra}</div>`;
   }
 
-  function paint(t, html, cls = "") {
-    if (t !== routeToken) return null;
+  function paint(tk, html, cls = "") {
+    if (tk !== routeToken) return null;
     view.innerHTML = `<div class="page ${cls}">${html}</div>`;
     return view.firstElementChild;
   }
@@ -90,24 +106,25 @@
 
   // ---------------------------------------------------------------- shell
   const NAV = [
-    { key: "home", href: "#/", label: "Inicio", icon: "home" },
-    { key: "search", href: "#/search", label: "Buscar", icon: "search" },
-    { key: "reels", href: "#/reels", label: "Reels", icon: "reels" },
-    { key: "messages", href: "#/messages", label: "Mensajes", icon: "send", badge: "messages" },
-    { key: "notifications", href: "#/notifications", label: "Notificaciones", icon: "bell", badge: "notifications" },
-    { key: "create", label: "Crear", icon: "plus" },
-    { key: "profile", label: "Perfil", icon: "user" },
+    { key: "home", href: "#/", label: "nav_home", icon: "home" },
+    { key: "search", href: "#/search", label: "nav_search", icon: "search" },
+    { key: "reels", href: "#/reels", label: "nav_reels", icon: "reels" },
+    { key: "messages", href: "#/messages", label: "nav_messages", icon: "send", badge: "messages" },
+    { key: "notifications", href: "#/notifications", label: "nav_notifications", icon: "bell", badge: "notifications" },
+    { key: "create", label: "nav_create", icon: "plus" },
+    { key: "profile", label: "nav_profile", icon: "user" },
   ];
 
   function navItem(item, withLabel = true) {
+    const label = t(item.label);
     const inner = (item.key === "profile" ? avatar(me, "nav") : icon(item.icon)) +
-      (withLabel ? `<span class="nav-label">${item.label}</span>` : "") +
+      (withLabel ? `<span class="nav-label">${label}</span>` : "") +
       (item.badge ? `<i class="badge" data-badge="${item.badge}" hidden></i>` : "");
     if (item.key === "create") {
-      return `<button type="button" class="nav-item" data-create="post" aria-label="${item.label}">${inner}</button>`;
+      return `<button type="button" class="nav-item" data-create="post" aria-label="${label}">${inner}</button>`;
     }
     const href = item.key === "profile" ? `#/u/${encodeURIComponent(me.username)}` : item.href;
-    return `<a class="nav-item" data-key="${item.key}" href="${href}" aria-label="${item.label}">${inner}</a>`;
+    return `<a class="nav-item" data-key="${item.key}" href="${href}" aria-label="${label}">${inner}</a>`;
   }
 
   function renderShell() {
@@ -116,9 +133,11 @@
       .map((k) => navItem(NAV.find((i) => i.key === k), false)).join("");
     $("#topNav").innerHTML = ["notifications", "messages"]
       .map((k) => navItem(NAV.find((i) => i.key === k), false)).join("");
-    $("#modeNote").innerHTML = api.mode === "demo"
-      ? '<span class="dot-live demo"></span>Modo demo · datos en este navegador'
-      : '<span class="dot-live"></span>Conectado a Supabase';
+    $("#modeNote").innerHTML = (api.mode === "demo"
+      ? `<span class="dot-live demo"></span><span>${t("mode_demo")}</span>`
+      : `<span class="dot-live"></span><span>${t("mode_live")}</span>`);
+    $("#langSlot").innerHTML = langPicker();
+    bindLangPicker($("#langSlot"), () => { renderShell(); route(); });
   }
 
   function setActive(hash) {
@@ -152,19 +171,21 @@
     box.innerHTML = `
       <div class="auth-card">
         <div class="brand big"><span class="brand-mark">N</span><span class="brand-word">NEXA</span></div>
-        <p class="muted center">Comparte fotos, videos e historias con las personas que sigues.</p>
-        ${api.mode === "demo" ? `<div class="notice">Modo demo: las cuentas y publicaciones se guardan solo en este navegador. Configura Supabase en <code>js/config.js</code> para usar la red real.</div>` : ""}
+        <p class="muted center">${t("tagline")}</p>
+        ${api.mode === "demo" ? `<div class="notice">${t("demo_notice")}</div>` : ""}
         <form id="authForm" class="stack" novalidate>
-          ${signup ? `<label class="field"><span>Nombre de usuario</span><input name="username" autocomplete="username" required minlength="3" maxlength="24" placeholder="tu.usuario"></label>` : ""}
-          <label class="field"><span>Correo electrónico</span><input name="email" type="email" autocomplete="email" required placeholder="tu@correo.com"></label>
-          <label class="field"><span>Contraseña</span><input name="password" type="password" autocomplete="${signup ? "new-password" : "current-password"}" required minlength="6" placeholder="Mínimo 6 caracteres"></label>
+          ${signup ? `<label class="field"><span>${t("username")}</span><input name="username" autocomplete="username" required minlength="3" maxlength="24" placeholder="${t("username_ph")}"></label>` : ""}
+          <label class="field"><span>${t("email")}</span><input name="email" type="email" autocomplete="email" required placeholder="${t("email_ph")}"></label>
+          <label class="field"><span>${t("password")}</span><input name="password" type="password" autocomplete="${signup ? "new-password" : "current-password"}" required minlength="6" placeholder="${t("password_ph")}"></label>
           <p class="form-error" role="alert"></p>
-          <button class="btn primary block" type="submit">${signup ? "Crear cuenta" : "Iniciar sesión"}</button>
+          <button class="btn primary block" type="submit">${signup ? t("create_account") : t("sign_in")}</button>
         </form>
         <p class="switch">${signup
-          ? '¿Ya tienes cuenta? <button type="button" class="link" data-mode="login">Inicia sesión</button>'
-          : '¿No tienes cuenta? <button type="button" class="link" data-mode="signup">Regístrate</button>'}</p>
+          ? `${t("have_account")} <button type="button" class="link" data-mode="login">${t("sign_in_link")}</button>`
+          : `${t("no_account")} <button type="button" class="link" data-mode="signup">${t("sign_up_link")}</button>`}</p>
+        <div class="auth-lang">${langPicker()}</div>
       </div>`;
+    bindLangPicker(box, () => showAuth(mode));
     $("[data-mode]", box).onclick = (e) => showAuth(e.target.dataset.mode);
     const form = $("#authForm", box);
     form.onsubmit = async (e) => {
@@ -173,8 +194,8 @@
       const btn = $("button[type=submit]", form);
       const data = Object.fromEntries(new FormData(form));
       err.textContent = "";
-      if (!data.email || !/^\S+@\S+\.\S+$/.test(data.email)) { err.textContent = "Escribe un correo válido."; return; }
-      if (!data.password || data.password.length < 6) { err.textContent = "La contraseña debe tener al menos 6 caracteres."; return; }
+      if (!data.email || !/^\S+@\S+\.\S+$/.test(data.email)) { err.textContent = t("email_invalid"); return; }
+      if (!data.password || data.password.length < 6) { err.textContent = t("password_short"); return; }
       btn.disabled = true;
       try {
         if (signup) {
@@ -183,7 +204,7 @@
             showAuth("login");
             $(".form-error", $("#auth")).textContent = "";
             $(".notice", $("#auth"))?.remove();
-            $("#authForm").insertAdjacentHTML("beforebegin", '<div class="notice ok">Te enviamos un correo. Confírmalo y luego inicia sesión.</div>');
+            $("#authForm").insertAdjacentHTML("beforebegin", `<div class="notice ok">${t("check_email")}</div>`);
             return;
           }
         } else {
@@ -191,7 +212,7 @@
         }
         await enter();
       } catch (ex) {
-        err.textContent = ex.message || "No se pudo continuar.";
+        err.textContent = ex.message || t("cant_continue");
       } finally {
         btn.disabled = false;
       }
@@ -201,7 +222,7 @@
   async function enter() {
     let p = await api.getProfile(api.myId());
     if (!p) { await new Promise((r) => setTimeout(r, 900)); p = await api.getProfile(api.myId()); }
-    if (!p) throw new Error("No se encontró tu perfil. Revisa que ejecutaste supabase/schema.sql.");
+    if (!p) throw new Error(t("profile_missing"));
     me = p;
     $("#auth").innerHTML = "";
     document.body.classList.add("authed");
@@ -227,7 +248,7 @@
     [/^#\/?$/, viewHome],
     [/^#\/search$/, viewSearch],
     [/^#\/reels$/, viewReels],
-    [/^#\/messages$/, (t) => viewInbox(t, null)],
+    [/^#\/messages$/, (tk) => viewInbox(tk, null)],
     [/^#\/messages\/([^/]+)$/, viewInbox],
     [/^#\/notifications$/, viewNotifications],
     [/^#\/u\/([^/]+)$/, viewProfile],
@@ -238,7 +259,7 @@
   async function route() {
     if (!me) return;
     if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
-    const t = ++routeToken;
+    const tk = ++routeToken;
     const hash = location.hash || "#/";
     const match = routes.find(([re]) => re.test(hash));
     if (!match) { location.hash = "#/"; return; }
@@ -247,13 +268,13 @@
     view.innerHTML = '<div class="page"><div class="loading"><span></span><span></span><span></span></div></div>';
     window.scrollTo(0, 0);
     try {
-      const c = await match[1](t, ...args);
+      const c = await match[1](tk, ...args);
       if (typeof c === "function") {
-        if (t === routeToken) cleanup = c; else c();
+        if (tk === routeToken) cleanup = c; else c();
       }
     } catch (e) {
       console.error(e);
-      paint(t, emptyState("Algo salió mal", e.message || "Inténtalo de nuevo."));
+      paint(tk, emptyState(t("error_title"), e.message || t("try_again")));
     }
     refreshBadges();
   }
@@ -263,7 +284,7 @@
     if (p.media_type === "video") {
       return `<video class="${cls}" src="${esc(p.media_url)}" controls playsinline preload="metadata"></video>`;
     }
-    return `<img class="${cls}" src="${esc(p.media_url)}" alt="Publicación de ${esc(p.author.username)}" loading="lazy">`;
+    return `<img class="${cls}" src="${esc(p.media_url)}" alt="${esc(t("post_by", { u: p.author.username }))}" loading="lazy">`;
   }
 
   function postCard(p, { full = false } = {}) {
@@ -275,18 +296,18 @@
           <a class="user-chip" href="#/u/${encodeURIComponent(u.username)}">${avatar(u, "sm")}<strong>${esc(u.username)}</strong></a>
           <span class="muted small">· ${timeAgo(p.created_at)}</span>
           ${p.is_reel ? '<span class="pill">Reel</span>' : ""}
-          ${own ? `<button class="icon-btn push" data-act="delete" aria-label="Eliminar publicación" title="Eliminar">${icon("trash")}</button>` : ""}
+          ${own ? `<button class="icon-btn push" data-act="delete" aria-label="${t("delete_post")}" title="${t("delete_post")}">${icon("trash")}</button>` : ""}
         </header>
         <div class="post-media" data-act="media">${mediaHtml(p)}<span class="burst">${icon("heart")}</span></div>
         <div class="post-actions">
-          <button class="icon-btn like ${p.liked ? "on" : ""}" data-act="like" aria-label="Me gusta" aria-pressed="${p.liked}">${icon("heart")}</button>
-          <a class="icon-btn" href="#/p/${esc(p.id)}" aria-label="Comentarios">${icon("comment")}</a>
-          <button class="icon-btn" data-act="share" aria-label="Copiar enlace">${icon("share")}</button>
+          <button class="icon-btn like ${p.liked ? "on" : ""}" data-act="like" aria-label="${t("like")}" aria-pressed="${p.liked}">${icon("heart")}</button>
+          <a class="icon-btn" href="#/p/${esc(p.id)}" aria-label="${t("comments")}">${icon("comment")}</a>
+          <button class="icon-btn" data-act="share" aria-label="${t("copy_link")}">${icon("share")}</button>
         </div>
-        <p class="likes"><strong data-likes>${p.like_count}</strong> me gusta</p>
-        ${p.caption ? `<p class="caption"><a href="#/u/${encodeURIComponent(u.username)}"><strong>${esc(u.username)}</strong></a> ${esc(p.caption)}</p>` : ""}
-        ${!full ? `<a class="muted small more-comments" data-comments href="#/p/${esc(p.id)}" ${p.comment_count ? "" : "hidden"}>Ver ${plural(p.comment_count, "comentario", "comentarios")}</a>
-        <form class="quick-comment" data-act="comment"><input name="body" maxlength="500" placeholder="Añade un comentario…" autocomplete="off" aria-label="Comentario"><button class="link" type="submit">Publicar</button></form>` : ""}
+        <p class="likes" data-likes-text>${esc(t("likes_count", { n: p.like_count }))}</p>
+        ${p.caption ? `<p class="caption" data-tr-scope><a href="#/u/${encodeURIComponent(u.username)}"><strong>${esc(u.username)}</strong></a> <span class="tr-text">${esc(p.caption)}</span>${trButton()}</p>` : ""}
+        ${!full ? `<a class="muted small more-comments" data-comments href="#/p/${esc(p.id)}" ${p.comment_count ? "" : "hidden"}>${esc(t("view_comments", { n: p.comment_count }))}</a>
+        <form class="quick-comment" data-act="comment"><input name="body" maxlength="500" placeholder="${t("add_comment")}" autocomplete="off" aria-label="${t("comment")}"><button class="link" type="submit">${t("publish")}</button></form>` : ""}
       </article>`;
   }
 
@@ -294,7 +315,7 @@
     const media = p.media_type === "video"
       ? `<video src="${esc(p.media_url)}" muted playsinline preload="metadata"></video><span class="tile-badge">${icon("play")}</span>`
       : `<img src="${esc(p.media_url)}" alt="" loading="lazy">`;
-    return `<a class="tile" href="#/p/${esc(p.id)}" aria-label="Ver publicación">${media}
+    return `<a class="tile" href="#/p/${esc(p.id)}" aria-label="${t("view_post")}">${media}
       <span class="tile-hover">${icon("heart")} ${p.like_count} &nbsp; ${icon("comment")} ${p.comment_count}</span></a>`;
   }
 
@@ -310,14 +331,14 @@
       const btn = $("[data-act=like]", art);
       btn.classList.toggle("on", next);
       btn.setAttribute("aria-pressed", String(next));
-      $$("[data-likes]", art).forEach((el) => { el.textContent = p.like_count; });
+      setLikes(art, p);
       try {
         await api.setLike(p.id, next);
       } catch (e) {
         p.liked = !next;
         p.like_count += next ? -1 : 1;
         btn.classList.toggle("on", !next);
-        $$("[data-likes]", art).forEach((el) => { el.textContent = p.like_count; });
+        setLikes(art, p);
         toast(e.message, "error");
       }
     }
@@ -332,14 +353,14 @@
       if (act === "like") toggleLike(p, art);
       if (act === "share") {
         const url = `${location.origin}${location.pathname}#/p/${p.id}`;
-        try { await navigator.clipboard.writeText(url); toast("Enlace copiado"); }
+        try { await navigator.clipboard.writeText(url); toast(t("link_copied")); }
         catch { toast(url); }
       }
       if (act === "delete") {
-        if (!confirm("¿Eliminar esta publicación?")) return;
+        if (!confirm(t("delete_confirm"))) return;
         try {
           await api.deletePost(p.id);
-          toast("Publicación eliminada");
+          toast(t("post_deleted"));
           if (onDelete) onDelete(p); else art.remove();
         } catch (ex) { toast(ex.message, "error"); }
       }
@@ -370,8 +391,8 @@
         input.value = "";
         p.comment_count++;
         const link = $("[data-comments]", art);
-        if (link) { link.hidden = false; link.textContent = `Ver ${plural(p.comment_count, "comentario", "comentarios")}`; }
-        toast("Comentario publicado");
+        if (link) { link.hidden = false; link.textContent = t("view_comments", { n: p.comment_count }); }
+        toast(t("comment_posted"));
       } catch (ex) { toast(ex.message, "error"); }
     });
   }
@@ -392,13 +413,13 @@
     const mine = groups.find((g) => g.user.id === me.id);
     const items = groups.map((g, i) => {
       const allSeen = g.stories.every((s) => seen.has(s.id));
-      const label = g.user.id === me.id ? "Tu historia" : g.user.username;
-      return `<button class="story ${allSeen ? "seen" : ""}" data-story="${i}" aria-label="Ver historia de ${esc(g.user.username)}">
+      const label = g.user.id === me.id ? t("your_story") : g.user.username;
+      return `<button class="story ${allSeen ? "seen" : ""}" data-story="${i}" aria-label="${esc(t("view_story", { u: g.user.username }))}">
         <span class="ring">${avatar(g.user, "story")}</span><span class="story-name">${esc(label)}</span></button>`;
     });
     if (!mine) {
-      items.unshift(`<button class="story add" data-create="story" aria-label="Crear historia">
-        <span class="ring none">${avatar(me, "story")}<i class="add-dot">+</i></span><span class="story-name">Tu historia</span></button>`);
+      items.unshift(`<button class="story add" data-create="story" aria-label="${t("create_story")}">
+        <span class="ring none">${avatar(me, "story")}<i class="add-dot">+</i></span><span class="story-name">${t("your_story")}</span></button>`);
     }
     return `<div class="stories card" role="list">${items.join("")}</div>`;
   }
@@ -445,14 +466,14 @@
           <header class="story-head">
             <a class="user-chip" href="#/u/${encodeURIComponent(g.user.username)}" data-close>${avatar(g.user, "sm")}<strong>${esc(g.user.username)}</strong></a>
             <span class="small">${timeAgo(st.created_at)}</span>
-            ${own ? `<button class="icon-btn push" type="button" data-add aria-label="Añadir otra historia">${icon("plus")}</button>` : ""}
-            <button class="icon-btn ${own ? "" : "push"}" type="button" data-close aria-label="Cerrar">${icon("close")}</button>
+            ${own ? `<button class="icon-btn push" type="button" data-add aria-label="${t("add_story")}">${icon("plus")}</button>` : ""}
+            <button class="icon-btn ${own ? "" : "push"}" type="button" data-close aria-label="${t("close")}">${icon("close")}</button>
           </header>
           ${st.media_type === "video"
             ? `<video class="story-media" src="${esc(st.media_url)}" autoplay playsinline></video>`
-            : `<img class="story-media" src="${esc(st.media_url)}" alt="Historia de ${esc(g.user.username)}">`}
-          <button class="story-nav prev" type="button" aria-label="Anterior"></button>
-          <button class="story-nav next" type="button" aria-label="Siguiente"></button>
+            : `<img class="story-media" src="${esc(st.media_url)}" alt="${esc(t("story_by", { u: g.user.username }))}">`}
+          <button class="story-nav prev" type="button" aria-label="${t("prev")}"></button>
+          <button class="story-nav next" type="button" aria-label="${t("next")}"></button>
         </div>`;
       const bar = $(".run", dlg);
       if (st.media_type === "video") {
@@ -485,16 +506,16 @@
   }
 
   // ---------------------------------------------------------------- views
-  async function viewHome(t) {
+  async function viewHome(tk) {
     const [groups, posts] = await Promise.all([api.stories(), api.feed()]);
     storyGroups = groups;
-    const page = paint(t, `
+    const page = paint(tk, `
       ${storyBar(groups)}
       <div class="feed">
         ${posts.length ? posts.map((p) => postCard(p)).join("") : emptyState(
-          "Tu inicio está vacío",
-          "Sigue a otras personas o comparte tu primera publicación.",
-          '<div class="row center"><a class="btn primary" href="#/search">Buscar personas</a><button class="btn" data-create="post">Crear publicación</button></div>')}
+          t("feed_empty"),
+          t("feed_empty_text"),
+          `<div class="row center"><a class="btn primary" href="#/search">${t("find_people")}</a><button class="btn" data-create="post">${t("create_post")}</button></div>`)}
       </div>`, "narrow");
     if (!page) return;
     $$("[data-story]", page).forEach((b) => { b.onclick = () => openStories(storyGroups, Number(b.dataset.story)); });
@@ -506,16 +527,16 @@
       <span class="user-meta"><strong>${esc(u.username)}</strong>${u.full_name ? `<span class="muted small">${esc(u.full_name)}</span>` : ""}</span>${extra}</a>`;
   }
 
-  async function viewSearch(t) {
+  async function viewSearch(tk) {
     const explore = await api.explore();
-    const page = paint(t, `
-      <label class="search-box">${icon("search")}<input id="q" type="search" placeholder="Buscar personas o publicaciones" autocomplete="off" aria-label="Buscar"></label>
+    const page = paint(tk, `
+      <label class="search-box">${icon("search")}<input id="q" type="search" placeholder="${t("search_ph")}" autocomplete="off" aria-label="${t("nav_search")}"></label>
       <div id="results"></div>`, "wide");
     if (!page) return;
     const results = $("#results", page);
     const showExplore = () => {
-      results.innerHTML = `<h2 class="section-title">Explorar</h2>` +
-        (explore.length ? `<div class="grid">${explore.map(tile).join("")}</div>` : emptyState("Todavía no hay publicaciones", "Sé la primera persona en compartir algo."));
+      results.innerHTML = `<h2 class="section-title">${t("explore")}</h2>` +
+        (explore.length ? `<div class="grid">${explore.map(tile).join("")}</div>` : emptyState(t("no_posts_yet"), t("be_first")));
     };
     showExplore();
     let timer = null;
@@ -531,35 +552,35 @@
           const [people, posts] = await Promise.all([api.searchProfiles(q), api.searchPosts(q)]);
           if (my !== n) return;
           results.innerHTML = `
-            <h2 class="section-title">Personas</h2>
-            ${people.length ? `<div class="card list">${people.map((u) => userRow(u)).join("")}</div>` : '<p class="muted">No encontramos personas con ese nombre.</p>'}
-            <h2 class="section-title">Publicaciones</h2>
-            ${posts.length ? `<div class="grid">${posts.map(tile).join("")}</div>` : '<p class="muted">No hay publicaciones que coincidan.</p>'}`;
+            <h2 class="section-title">${t("people")}</h2>
+            ${people.length ? `<div class="card list">${people.map((u) => userRow(u)).join("")}</div>` : `<p class="muted">${t("no_people")}</p>`}
+            <h2 class="section-title">${t("posts")}</h2>
+            ${posts.length ? `<div class="grid">${posts.map(tile).join("")}</div>` : `<p class="muted">${t("no_matching_posts")}</p>`}`;
         } catch (e) { toast(e.message, "error"); }
       }, 250);
     });
     input.focus();
   }
 
-  async function viewReels(t) {
+  async function viewReels(tk) {
     const reels = await api.reels();
     if (!reels.length) {
-      paint(t, emptyState("Todavía no hay reels", "Los reels son videos verticales. Sube el primero.",
-        '<button class="btn primary" data-create="reel">Subir un reel</button>'), "narrow");
+      paint(tk, emptyState(t("no_reels"), t("no_reels_text"),
+        `<button class="btn primary" data-create="reel">${t("upload_reel")}</button>`), "narrow");
       return;
     }
-    const page = paint(t, `<div class="reels">${reels.map((r) => `
+    const page = paint(tk, `<div class="reels">${reels.map((r) => `
       <article class="reel" data-post="${esc(r.id)}">
         <video src="${esc(r.media_url)}" loop playsinline muted preload="metadata"></video>
-        <button class="reel-sound icon-btn" type="button" data-sound aria-label="Activar sonido">${icon("mute")}</button>
+        <button class="reel-sound icon-btn" type="button" data-sound aria-label="${t("sound_on")}">${icon("mute")}</button>
         <div class="reel-side">
-          <button class="icon-btn like ${r.liked ? "on" : ""}" data-act="like" aria-label="Me gusta">${icon("heart")}<span data-likes>${r.like_count}</span></button>
-          <a class="icon-btn" href="#/p/${esc(r.id)}" aria-label="Comentarios">${icon("comment")}<span>${r.comment_count}</span></a>
-          <button class="icon-btn" data-act="share" aria-label="Copiar enlace">${icon("share")}</button>
+          <button class="icon-btn like ${r.liked ? "on" : ""}" data-act="like" aria-label="${t("like")}">${icon("heart")}<span data-likes>${r.like_count}</span></button>
+          <a class="icon-btn" href="#/p/${esc(r.id)}" aria-label="${t("comments")}">${icon("comment")}<span>${r.comment_count}</span></a>
+          <button class="icon-btn" data-act="share" aria-label="${t("copy_link")}">${icon("share")}</button>
         </div>
         <div class="reel-info">
           <a class="user-chip" href="#/u/${encodeURIComponent(r.author.username)}">${avatar(r.author, "sm")}<strong>${esc(r.author.username)}</strong></a>
-          ${r.caption ? `<p>${esc(r.caption)}</p>` : ""}
+          ${r.caption ? `<p data-tr-scope><span class="tr-text">${esc(r.caption)}</span>${trButton()}</p>` : ""}
         </div>
       </article>`).join("")}</div>`, "reels-page");
     if (!page) return;
@@ -577,7 +598,7 @@
         const v = $("video", snd.closest(".reel"));
         v.muted = !v.muted;
         snd.innerHTML = icon(v.muted ? "mute" : "sound");
-        snd.setAttribute("aria-label", v.muted ? "Activar sonido" : "Silenciar");
+        snd.setAttribute("aria-label", v.muted ? t("sound_on") : t("sound_off"));
         return;
       }
       if (e.target.tagName === "VIDEO") { const v = e.target; if (v.paused) v.play().catch(() => {}); else v.pause(); }
@@ -586,18 +607,18 @@
     return () => { io.disconnect(); $$("video", page).forEach((v) => v.pause()); };
   }
 
-  async function viewPost(t, id) {
+  async function viewPost(tk, id) {
     const p = await api.getPost(id);
-    if (!p) { paint(t, emptyState("Publicación no disponible", "Puede que se haya eliminado."), "narrow"); return; }
+    if (!p) { paint(tk, emptyState(t("post_unavailable"), t("maybe_deleted")), "narrow"); return; }
     const comments = await api.comments(id);
-    const commentRow = (c) => `<div class="comment">${avatar(c.author, "sm")}<p><a href="#/u/${encodeURIComponent(c.author.username)}"><strong>${esc(c.author.username)}</strong></a> ${esc(c.body)}<br><span class="muted small">${timeAgo(c.created_at)}</span></p></div>`;
-    const page = paint(t, `
+    const commentRow = (c) => `<div class="comment">${avatar(c.author, "sm")}<p data-tr-scope><a href="#/u/${encodeURIComponent(c.author.username)}"><strong>${esc(c.author.username)}</strong></a> <span class="tr-text">${esc(c.body)}</span><br><span class="muted small">${timeAgo(c.created_at)}</span>${trButton()}</p></div>`;
+    const page = paint(tk, `
       <div class="post-detail">
         ${postCard(p, { full: true })}
         <section class="card comments">
-          <h2>Comentarios</h2>
-          <div id="clist">${comments.length ? comments.map(commentRow).join("") : '<p class="muted" id="noc">Sé la primera persona en comentar.</p>'}</div>
-          <form id="cform" class="comment-form"><input name="body" maxlength="500" placeholder="Añade un comentario…" required autocomplete="off" aria-label="Comentario"><button class="btn primary small" type="submit">Publicar</button></form>
+          <h2>${t("comments")}</h2>
+          <div id="clist">${comments.length ? comments.map(commentRow).join("") : `<p class="muted" id="noc">${t("first_comment")}</p>`}</div>
+          <form id="cform" class="comment-form"><input name="body" maxlength="500" placeholder="${t("add_comment")}" required autocomplete="off" aria-label="${t("comment")}"><button class="btn primary small" type="submit">${t("publish")}</button></form>
         </section>
       </div>`, "narrow");
     if (!page) return;
@@ -625,36 +646,36 @@
       <div class="song">
         <div class="song-art">${icon("music")}</div>
         <div class="song-meta">
-          <strong>${esc(p.song_title || "Mi canción")}</strong>
+          <strong>${esc(p.song_title || t("my_song"))}</strong>
           ${p.song_artist ? `<span class="muted small">${esc(p.song_artist)}</span>` : ""}
           ${isAudio ? `<audio controls preload="none" src="${esc(url)}"></audio>` : ""}
         </div>
-        ${link ? `<a class="btn small" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Escuchar</a>` : ""}
+        ${link ? `<a class="btn small" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${t("listen")}</a>` : ""}
       </div>`;
   }
 
   async function openUserList(title, loader) {
     const dlg = $("#listDialog");
-    dlg.innerHTML = `<div class="dlg-head"><h2>${esc(title)}</h2><button class="icon-btn" type="button" data-close aria-label="Cerrar">${icon("close")}</button></div><div class="dlg-body"><div class="loading"><span></span><span></span><span></span></div></div>`;
+    dlg.innerHTML = `<div class="dlg-head"><h2>${esc(title)}</h2><button class="icon-btn" type="button" data-close aria-label="${t("close")}">${icon("close")}</button></div><div class="dlg-body"><div class="loading"><span></span><span></span><span></span></div></div>`;
     $("[data-close]", dlg).onclick = () => dlg.close();
     dlg.onclick = (e) => { if (e.target === dlg || e.target.closest("a")) dlg.close(); };
     dlg.showModal();
     try {
       const users = await loader();
-      $(".dlg-body", dlg).innerHTML = users.length ? `<div class="list">${users.map((u) => userRow(u)).join("")}</div>` : '<p class="muted center">Todavía no hay nadie aquí.</p>';
+      $(".dlg-body", dlg).innerHTML = users.length ? `<div class="list">${users.map((u) => userRow(u)).join("")}</div>` : `<p class="muted center">${t("nobody_here")}</p>`;
     } catch (e) { $(".dlg-body", dlg).innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
   }
 
-  async function viewProfile(t, username) {
+  async function viewProfile(tk, username) {
     const p = await api.getProfileByUsername(username);
-    if (!p) { paint(t, emptyState("Esta cuenta no existe", "Puede que el enlace sea incorrecto."), "narrow"); return; }
+    if (!p) { paint(tk, emptyState(t("account_missing"), t("bad_link")), "narrow"); return; }
     const mine = p.id === me.id;
     const [stats, posts, following] = await Promise.all([
       api.stats(p.id), api.userPosts(p.id), mine ? Promise.resolve(false) : api.isFollowing(p.id),
     ]);
     let isFollowing = following;
     let tab = "posts";
-    const page = paint(t, `
+    const page = paint(tk, `
       <section class="profile-head">
         <div class="profile-av">${avatar(p, "xl")}</div>
         <div class="profile-info">
@@ -662,23 +683,23 @@
             <h1>${esc(p.username)}</h1>
             <div class="row">
               ${mine
-                ? `<a class="btn" href="#/edit">Editar perfil</a><button class="btn ghost" type="button" data-logout>${icon("logout")}<span>Salir</span></button>`
-                : `<button class="btn ${isFollowing ? "" : "primary"}" type="button" data-follow>${isFollowing ? "Siguiendo" : "Seguir"}</button><a class="btn" href="#/messages/${encodeURIComponent(p.id)}">Mensaje</a>`}
+                ? `<a class="btn" href="#/edit">${t("edit_profile")}</a><button class="btn ghost" type="button" data-logout>${icon("logout")}<span>${t("logout")}</span></button>`
+                : `<button class="btn ${isFollowing ? "" : "primary"}" type="button" data-follow>${isFollowing ? t("following_btn") : t("follow")}</button><a class="btn" href="#/messages/${encodeURIComponent(p.id)}">${t("message")}</a>`}
             </div>
           </div>
           <div class="stats">
-            <span><strong>${stats.posts}</strong> ${stats.posts === 1 ? "publicación" : "publicaciones"}</span>
-            <button class="link" type="button" data-list="followers"><strong data-followers>${stats.followers}</strong> <span data-followers-label>${stats.followers === 1 ? "seguidor" : "seguidores"}</span></button>
-            <button class="link" type="button" data-list="following"><strong>${stats.following}</strong> seguidos</button>
+            <span>${statHtml("posts_count", stats.posts)}</span>
+            <button class="link" type="button" data-list="followers" data-followers="${stats.followers}">${statHtml("followers_count", stats.followers)}</button>
+            <button class="link" type="button" data-list="following">${statHtml("following_count", stats.following)}</button>
           </div>
           ${p.full_name ? `<p class="full-name">${esc(p.full_name)}</p>` : ""}
-          ${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ""}
+          ${p.bio ? `<p class="bio" data-tr-scope><span class="tr-text">${esc(p.bio)}</span>${trButton()}</p>` : ""}
           ${songCard(p)}
         </div>
       </section>
       <div class="tabs" role="tablist">
-        <button class="tab on" type="button" data-tab="posts" role="tab">${icon("grid")}<span>Publicaciones</span></button>
-        <button class="tab" type="button" data-tab="reels" role="tab">${icon("reels")}<span>Reels</span></button>
+        <button class="tab on" type="button" data-tab="posts" role="tab">${icon("grid")}<span>${t("posts")}</span></button>
+        <button class="tab" type="button" data-tab="reels" role="tab">${icon("reels")}<span>${t("reels")}</span></button>
       </div>
       <div class="grid" id="grid"></div>`, "wide");
     if (!page) return;
@@ -686,7 +707,7 @@
     const draw = () => {
       const list = tab === "reels" ? posts.filter((x) => x.media_type === "video") : posts;
       grid.innerHTML = list.length ? list.map(tile).join("")
-        : `<p class="empty-inline muted">${tab === "reels" ? "Todavía no hay reels." : "Todavía no hay publicaciones."}</p>`;
+        : `<p class="empty-inline muted">${tab === "reels" ? t("no_reels_short") : t("no_posts_short")}</p>`;
     };
     draw();
     $$("[data-tab]", page).forEach((b) => {
@@ -697,7 +718,7 @@
       };
     });
     $$("[data-list]", page).forEach((b) => {
-      b.onclick = () => openUserList(b.dataset.list === "followers" ? "Seguidores" : "Seguidos", () => api.listFollows(p.id, b.dataset.list));
+      b.onclick = () => openUserList(b.dataset.list === "followers" ? t("followers") : t("following"), () => api.listFollows(p.id, b.dataset.list));
     });
     const logoutBtn = $("[data-logout]", page);
     if (logoutBtn) logoutBtn.onclick = logout;
@@ -705,14 +726,14 @@
     if (followBtn) {
       followBtn.onclick = async () => {
         followBtn.disabled = true;
-        const counter = $("[data-followers]", page);
+        const counter = $("[data-list=followers]", page);
         try {
           if (isFollowing) await api.unfollow(p.id); else await api.follow(p.id);
           isFollowing = !isFollowing;
-          const n = Number(counter.textContent) + (isFollowing ? 1 : -1);
-          counter.textContent = n;
-          $("[data-followers-label]", page).textContent = n === 1 ? "seguidor" : "seguidores";
-          followBtn.textContent = isFollowing ? "Siguiendo" : "Seguir";
+          const n = Number(counter.dataset.followers) + (isFollowing ? 1 : -1);
+          counter.dataset.followers = n;
+          counter.innerHTML = statHtml("followers_count", n);
+          followBtn.textContent = isFollowing ? t("following_btn") : t("follow");
           followBtn.classList.toggle("primary", !isFollowing);
         } catch (e) { toast(e.message, "error"); }
         followBtn.disabled = false;
@@ -720,35 +741,37 @@
     }
   }
 
-  async function viewEdit(t) {
+  async function viewEdit(tk) {
     const p = me;
     const hasUploadedAudio = p.song_url && !/^https?:\/\//i.test(p.song_url) || /\/storage\/v1\/object\/public\/media\//.test(p.song_url || "");
     const linkValue = hasUploadedAudio ? "" : p.song_url;
-    const page = paint(t, `
+    const page = paint(tk, `
       <section class="card form-card">
-        <h1>Editar perfil</h1>
+        <h1>${t("edit_profile")}</h1>
         <form id="editForm" class="stack">
           <div class="avatar-edit">
             <span id="avPreview">${avatar(p, "lg")}</span>
-            <label class="btn small">Cambiar foto<input type="file" name="avatar" accept="image/*" hidden></label>
+            <label class="btn small">${t("change_photo")}<input type="file" name="avatar" accept="image/*" hidden></label>
           </div>
-          <label class="field"><span>Nombre de usuario</span><input name="username" value="${esc(p.username)}" required minlength="3" maxlength="24" autocomplete="username"></label>
-          <label class="field"><span>Nombre</span><input name="full_name" value="${esc(p.full_name)}" maxlength="60" autocomplete="name"></label>
-          <label class="field"><span>Biografía</span><textarea name="bio" maxlength="300" rows="3">${esc(p.bio)}</textarea></label>
+          <label class="field"><span>${t("username")}</span><input name="username" value="${esc(p.username)}" required minlength="3" maxlength="24" autocomplete="username"></label>
+          <label class="field"><span>${t("full_name")}</span><input name="full_name" value="${esc(p.full_name)}" maxlength="60" autocomplete="name"></label>
+          <label class="field"><span>${t("bio")}</span><textarea name="bio" maxlength="300" rows="3">${esc(p.bio)}</textarea></label>
           <fieldset class="fieldset">
-            <legend>${icon("music")} Música del perfil</legend>
-            <label class="field"><span>Canción</span><input name="song_title" value="${esc(p.song_title)}" maxlength="100"></label>
-            <label class="field"><span>Artista</span><input name="song_artist" value="${esc(p.song_artist)}" maxlength="100"></label>
-            <label class="field"><span>Enlace (Spotify, YouTube, SoundCloud…)</span><input name="song_url" type="url" value="${esc(linkValue)}" placeholder="https://"></label>
-            <label class="field"><span>O sube un audio (máx. 15 MB)</span><input type="file" name="song_file" accept="audio/*"></label>
-            ${hasUploadedAudio ? '<label class="check"><input type="checkbox" name="keep_audio" checked> Mantener el audio que ya subiste</label>' : ""}
+            <legend>${icon("music")} ${t("profile_music")}</legend>
+            <label class="field"><span>${t("song")}</span><input name="song_title" value="${esc(p.song_title)}" maxlength="100"></label>
+            <label class="field"><span>${t("artist")}</span><input name="song_artist" value="${esc(p.song_artist)}" maxlength="100"></label>
+            <label class="field"><span>${t("song_link")}</span><input name="song_url" type="url" value="${esc(linkValue)}" placeholder="https://"></label>
+            <label class="field"><span>${t("song_upload")}</span><input type="file" name="song_file" accept="audio/*"></label>
+            ${hasUploadedAudio ? `<label class="check"><input type="checkbox" name="keep_audio" checked> ${t("keep_audio")}</label>` : ""}
           </fieldset>
           <p class="form-error" role="alert"></p>
-          <div class="row"><button class="btn primary" type="submit">Guardar cambios</button><a class="btn ghost" href="#/u/${encodeURIComponent(p.username)}">Cancelar</a></div>
+          <div class="field"><span>${t("language")}</span>${langPicker()}</div>
+          <div class="row"><button class="btn primary" type="submit">${t("save")}</button><a class="btn ghost" href="#/u/${encodeURIComponent(p.username)}">${t("cancel")}</a></div>
         </form>
       </section>`, "narrow");
     if (!page) return;
     const form = $("#editForm", page);
+    bindLangPicker(page, () => { renderShell(); route(); });
     form.elements.avatar.onchange = () => {
       const f = form.elements.avatar.files[0];
       if (f) $("#avPreview", page).innerHTML = `<img class="av av-lg" src="${URL.createObjectURL(f)}" alt="">`;
@@ -760,7 +783,7 @@
       err.textContent = "";
       const f = form.elements;
       const link = f.song_url.value.trim();
-      if (link && !/^https?:\/\//i.test(link)) { err.textContent = "El enlace de música debe empezar por https://"; return; }
+      if (link && !/^https?:\/\//i.test(link)) { err.textContent = t("music_link_https"); return; }
       const keep = f.keep_audio && f.keep_audio.checked;
       const patch = {
         username: f.username.value,
@@ -771,38 +794,38 @@
         song_url: link || (keep ? p.song_url : ""),
       };
       btn.disabled = true;
-      btn.textContent = "Guardando…";
+      btn.textContent = t("saving");
       try {
         me = await api.updateProfile(patch, { avatarFile: f.avatar.files[0], songFile: f.song_file.files[0] });
         renderShell();
-        toast("Perfil actualizado");
+        toast(t("profile_updated"));
         go(`#/u/${encodeURIComponent(me.username)}`);
       } catch (ex) {
         err.textContent = ex.message;
         btn.disabled = false;
-        btn.textContent = "Guardar cambios";
+        btn.textContent = t("save");
       }
     };
   }
 
-  async function viewNotifications(t) {
+  async function viewNotifications(tk) {
     const list = await api.notifications();
-    const text = { follow: "empezó a seguirte.", like: "le gustó tu publicación.", comment: "comentó tu publicación." };
-    const page = paint(t, `
-      <h1 class="page-title">Notificaciones</h1>
+    const text = { follow: t("n_follow"), like: t("n_like"), comment: t("n_comment") };
+    const page = paint(tk, `
+      <h1 class="page-title">${t("nav_notifications")}</h1>
       ${list.length ? `<div class="card list">${list.map((n) => {
         const href = n.post_id ? `#/p/${esc(n.post_id)}` : `#/u/${encodeURIComponent(n.actor.username)}`;
         return `<a class="notif ${n.read ? "" : "unread"}" href="${href}">${avatar(n.actor, "md")}
           <span><strong>${esc(n.actor.username)}</strong> ${text[n.type] || ""} <span class="muted small">${timeAgo(n.created_at)}</span></span>
           ${n.read ? "" : '<i class="dot"></i>'}</a>`;
-      }).join("")}</div>` : emptyState("Sin notificaciones", "Aquí verás nuevos seguidores, me gusta y comentarios.")}`, "narrow");
+      }).join("")}</div>` : emptyState(t("no_notifications"), t("no_notifications_text"))}`, "narrow");
     if (!page) return;
     if (list.some((n) => !n.read)) {
       api.markNotificationsRead().then(refreshBadges).catch(() => {});
     }
   }
 
-  async function viewInbox(t, otherId) {
+  async function viewInbox(tk, otherId) {
     const convs = await api.conversations();
     let other = null;
     let msgs = [];
@@ -814,33 +837,36 @@
         api.markRead(otherId).then(refreshBadges).catch(() => {});
       }
     }
-    const msgHtml = (m) => `<div data-mid="${esc(m.id)}" class="msg ${m.sender_id === me.id ? "out" : "in"}"><span>${esc(m.body)}</span><time>${timeAgo(m.created_at)}</time></div>`;
+    const msgHtml = (m) => {
+      const mine = m.sender_id === me.id;
+      return `<div data-mid="${esc(m.id)}" class="msg ${mine ? "out" : "in"}" data-tr-scope><span class="tr-text">${esc(m.body)}</span><time>${timeAgo(m.created_at)}${mine ? "" : ` · ${trButton()}`}</time></div>`;
+    };
     const convHtml = (c) => `
       <a class="conv ${other && c.other.id === other.id ? "active" : ""}" href="#/messages/${encodeURIComponent(c.other.id)}">
         ${avatar(c.other, "md")}
         <span class="user-meta"><strong>${esc(c.other.username)}</strong>
-          <span class="muted small">${c.last.sender_id === me.id ? "Tú: " : ""}${esc(trunc(c.last.body, 38))} · ${timeAgo(c.last.created_at)}</span></span>
+          <span class="muted small">${c.last.sender_id === me.id ? `${t("you")}: ` : ""}${esc(trunc(c.last.body, 38))} · ${timeAgo(c.last.created_at)}</span></span>
         ${c.unread && !(other && c.other.id === other.id) ? '<i class="dot"></i>' : ""}
       </a>`;
-    const page = paint(t, `
+    const page = paint(tk, `
       <div class="inbox card ${other ? "has-chat" : ""}">
         <section class="conv-pane">
-          <h1 class="pane-title">Mensajes</h1>
-          <label class="search-box small">${icon("search")}<input id="newChat" type="search" placeholder="Buscar a quién escribir" autocomplete="off" aria-label="Buscar persona"></label>
+          <h1 class="pane-title">${t("nav_messages")}</h1>
+          <label class="search-box small">${icon("search")}<input id="newChat" type="search" placeholder="${t("who_to_write")}" autocomplete="off" aria-label="${t("search_person")}"></label>
           <div id="newChatResults" class="list"></div>
-          <div class="list" id="convList">${convs.length ? convs.map(convHtml).join("") : '<p class="muted pad">Aún no tienes conversaciones. Busca a alguien para empezar.</p>'}</div>
+          <div class="list" id="convList">${convs.length ? convs.map(convHtml).join("") : `<p class="muted pad">${t("no_conversations")}</p>`}</div>
         </section>
         <section class="chat-pane">
           ${other ? `
             <header class="chat-head">
-              <a class="icon-btn back" href="#/messages" aria-label="Volver">${icon("back")}</a>
+              <a class="icon-btn back" href="#/messages" aria-label="${t("back")}">${icon("back")}</a>
               <a class="user-chip" href="#/u/${encodeURIComponent(other.username)}">${avatar(other, "sm")}<strong>${esc(other.username)}</strong></a>
             </header>
-            <div class="chat-log" id="chatLog">${msgs.length ? msgs.map(msgHtml).join("") : `<p class="muted center pad" id="noMsgs">Envía el primer mensaje a ${esc(other.username)}.</p>`}</div>
-            <form class="chat-form" id="chatForm"><input name="body" maxlength="2000" placeholder="Escribe un mensaje…" autocomplete="off" aria-label="Mensaje"><button class="btn primary small" type="submit">Enviar</button></form>`
+            <div class="chat-log" id="chatLog">${msgs.length ? msgs.map(msgHtml).join("") : `<p class="muted center pad" id="noMsgs">${esc(t("first_message", { u: other.username }))}</p>`}</div>
+            <form class="chat-form" id="chatForm"><input name="body" maxlength="2000" placeholder="${t("write_message_ph")}" autocomplete="off" aria-label="${t("message")}"><button class="btn primary small" type="submit">${t("send")}</button></form>`
             : otherId
-              ? emptyState("Esta cuenta no existe")
-              : `<div class="chat-empty">${icon("send", "big")}<h2>Tus mensajes</h2><p class="muted">Envía mensajes privados a las personas que sigues.</p></div>`}
+              ? emptyState(t("account_missing"))
+              : `<div class="chat-empty">${icon("send", "big")}<h2>${t("your_messages")}</h2><p class="muted">${t("your_messages_text")}</p></div>`}
         </section>
       </div>`, "wide inbox-page");
     if (!page) return;
@@ -857,7 +883,7 @@
         const people = (await api.searchProfiles(q)).filter((u) => u.id !== me.id);
         results.innerHTML = people.length
           ? people.map((u) => `<a class="user-row" href="#/messages/${encodeURIComponent(u.id)}">${avatar(u, "md")}<span class="user-meta"><strong>${esc(u.username)}</strong>${u.full_name ? `<span class="muted small">${esc(u.full_name)}</span>` : ""}</span></a>`).join("")
-          : '<p class="muted pad">Sin resultados.</p>';
+          : `<p class="muted pad">${t("no_results")}</p>`;
       }, 250);
     });
 
@@ -898,7 +924,7 @@
         append(m);
         api.markRead(other.id).then(refreshConvs).catch(() => {});
       } else {
-        toast("Tienes un mensaje nuevo");
+        toast(t("new_message"));
         refreshBadges();
         refreshConvs();
       }
@@ -911,27 +937,27 @@
     const dlg = $("#createDialog");
     dlg.innerHTML = `
       <form class="create-form" id="createForm">
-        <div class="dlg-head"><h2>Crear</h2><button type="button" class="icon-btn" data-close aria-label="Cerrar">${icon("close")}</button></div>
+        <div class="dlg-head"><h2>${t("create")}</h2><button type="button" class="icon-btn" data-close aria-label="${t("close")}">${icon("close")}</button></div>
         <div class="dlg-body stack">
-          <div class="seg" role="radiogroup" aria-label="Tipo de contenido">
-            ${[["post", "Publicación"], ["reel", "Reel"], ["story", "Historia"]].map(([k, l]) =>
-              `<label><input type="radio" name="kind" value="${k}" ${k === kind ? "checked" : ""}><span>${l}</span></label>`).join("")}
+          <div class="seg" role="radiogroup" aria-label="${t("content_type")}">
+            ${["post", "reel", "story"].map((k) =>
+              `<label><input type="radio" name="kind" value="${k}" ${k === kind ? "checked" : ""}><span>${t("kind_" + k)}</span></label>`).join("")}
           </div>
           <label class="drop">
             <input type="file" name="file" accept="image/*,video/*" hidden>
-            <span class="drop-inner" id="dropInner">${icon("plus", "big")}<strong>Elige una foto o un video</strong><span class="muted small" id="dropHint"></span></span>
+            <span class="drop-inner" id="dropInner">${icon("plus", "big")}<strong>${t("choose_media")}</strong><span class="muted small" id="dropHint"></span></span>
           </label>
-          <label class="field" id="captionField"><span>Descripción</span><textarea name="caption" maxlength="2200" rows="3" placeholder="Escribe algo…"></textarea></label>
+          <label class="field" id="captionField"><span>${t("caption")}</span><textarea name="caption" maxlength="2200" rows="3" placeholder="${t("caption_ph")}"></textarea></label>
           <p class="form-error" role="alert"></p>
-          <button class="btn primary block" type="submit">Compartir</button>
+          <button class="btn primary block" type="submit">${t("share")}</button>
         </div>
       </form>`;
     const form = $("#createForm", dlg);
     const fileInput = form.elements.file;
     const hints = {
-      post: "Foto o video · se mostrará en el inicio de tus seguidores",
-      reel: "Video vertical · aparecerá en Reels",
-      story: "Foto o video · desaparece en 24 horas",
+      post: t("hint_post"),
+      reel: t("hint_reel"),
+      story: t("hint_story"),
     };
     const sync = () => {
       const k = form.elements.kind.value;
@@ -949,7 +975,7 @@
       previewUrl = URL.createObjectURL(f);
       $("#dropInner", form).innerHTML = f.type.startsWith("video/")
         ? `<video src="${previewUrl}" muted autoplay loop playsinline></video>`
-        : `<img src="${previewUrl}" alt="Vista previa">`;
+        : `<img src="${previewUrl}" alt="${t("preview")}">`;
     };
     $("[data-close]", dlg).onclick = () => dlg.close();
     dlg.onclose = () => { if (previewUrl) URL.revokeObjectURL(previewUrl); $$("video", dlg).forEach((v) => v.pause()); };
@@ -960,23 +986,23 @@
       const k = form.elements.kind.value;
       const file = fileInput.files[0];
       err.textContent = "";
-      if (!file) { err.textContent = "Elige una foto o un video."; return; }
+      if (!file) { err.textContent = t("e_choose_media"); return; }
       btn.disabled = true;
-      btn.textContent = "Subiendo…";
+      btn.textContent = t("uploading");
       try {
         if (k === "story") {
           await api.createStory(file);
-          toast("Historia publicada");
+          toast(t("story_posted"));
         } else {
           await api.createPost({ file, caption: form.elements.caption.value.trim(), isReel: k === "reel" });
-          toast(k === "reel" ? "Reel publicado" : "Publicación compartida");
+          toast(k === "reel" ? t("reel_posted") : t("post_shared"));
         }
         dlg.close();
         go(k === "reel" ? "#/reels" : "#/");
       } catch (ex) {
-        err.textContent = ex.message || "No se pudo subir el archivo.";
+        err.textContent = ex.message || t("upload_failed");
         btn.disabled = false;
-        btn.textContent = "Compartir";
+        btn.textContent = t("share");
       }
     };
     dlg.showModal();
@@ -987,6 +1013,50 @@
     const b = e.target.closest("[data-create]");
     if (b && me) { e.preventDefault(); openCreate(b.dataset.create); }
   });
+  // Traducción de publicaciones, comentarios, biografías y mensajes
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-tr]");
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const scope = btn.closest("[data-tr-scope]");
+    const span = scope && $(".tr-text", scope);
+    if (!span || btn.disabled) return;
+    if (span.dataset.original != null) {
+      span.textContent = span.dataset.original;
+      delete span.dataset.original;
+      btn.textContent = t("see_translation");
+      $(".tr-note", scope)?.remove();
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = t("translating");
+    try {
+      const original = span.textContent;
+      const r = await I18N.translate(original);
+      if (!r.text || r.source === I18N.lang || r.text.trim() === original.trim()) {
+        btn.textContent = t("see_translation");
+        toast(t("same_language"));
+        return;
+      }
+      span.dataset.original = original;
+      span.textContent = r.text;
+      btn.textContent = t("see_original");
+      if (r.source) {
+        const note = document.createElement("span");
+        note.className = "tr-note muted small";
+        note.textContent = " · " + t("translated_from", { l: I18N.languageName(r.source) });
+        btn.after(note);
+      }
+    } catch (err) {
+      console.error(err);
+      btn.textContent = t("see_translation");
+      toast(t("translate_failed"));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   // Cerrar diálogos al tocar fuera
   $$("dialog.dialog").forEach((d) => d.addEventListener("click", (e) => { if (e.target === d) d.close(); }));
 
@@ -995,7 +1065,7 @@
     try {
       api = await window.NexaApi.create();
     } catch (e) {
-      $("#auth").innerHTML = `<div class="auth-card">${emptyState("No se pudo iniciar NEXA", e.message)}</div>`;
+      $("#auth").innerHTML = `<div class="auth-card">${emptyState(t("boot_error"), e.message)}</div>`;
       return;
     }
     try {
