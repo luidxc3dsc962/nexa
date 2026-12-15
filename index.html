@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Mi Primer Proyecto: un espacio digital para descubrir herramientas, música y juegos.">
+  <title>NEXA — Mi Primer Proyecto</title>
+  <link rel="stylesheet" href="css/styles.css">
+  <script src="js/app.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#"><span class="brand-mark">N</span> NEXA</a>
+    <p class="side-label">MENÚ PRINCIPAL</p>
+    <nav>
+      <a class="nav-link active" href="#inicio">⌂ <span>Inicio</span></a>
+      <a class="nav-link" href="#perfil">◉ <span>Mi perfil</span></a>
+      <a class="nav-link" href="#chat">▤ <span>Mensajes</span></a>
+      <a class="nav-link" href="#musica">♫ <span>Música</span></a>
+      <a class="nav-link" href="#juegos">▣ <span>Juegos</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="status-dot"></div>
+      <span>Proyecto en desarrollo</span>
+    </div>
+  </aside>
+
+  <main class="main" id="inicio">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">TU ESPACIO DIGITAL</p>
+        <h1>Explora. Crea. Conecta.</h1>
+      </div>
+      <button class="avatar" id="profileButton" aria-label="Abrir perfil">U</button>
+    </header>
+
+    <section class="welcome panel">
+      <div class="welcome-copy">
+        <span class="tag">BIENVENIDO A NEXA</span>
+        <h2>Todo lo que te gusta,<br><span>en un solo lugar.</span></h2>
+        <p>Un espacio para descubrir, compartir y disfrutar de nuevas experiencias digitales.</p>
+        <a class="primary-btn" href="#explorar">Explorar ahora <span>→</span></a>
+      </div>
+      <div class="orb-art" aria-hidden="true">
+        <div class="orb orb-one"></div><div class="orb orb-two"></div>
+        <div class="orb-core">N</div>
+      </div>
+    </section>
+
+    <section class="section" id="explorar">
+      <div class="section-heading"><div><p class="eyebrow">DESCUBRE</p><h2>Tu espacio</h2></div><span class="muted">Versión 0.1</span></div>
+      <div class="feature-grid">
+        <article class="feature-card purple" id="perfil">
+          <div class="feature-icon">◉</div><p class="card-kicker">PERSONALIZA</p>
+          <h3>Tu perfil</h3><p>Un espacio para mostrar tus intereses y personalizar tu experiencia.</p>
+          <a href="#perfil-info">Ver perfil <span>↗</span></a>
+        </article>
+        <article class="feature-card blue" id="chat">
+          <div class="feature-icon">▤</div><p class="card-kicker">COMUNÍCATE</p>
+          <h3>Mensajes</h3><p>Prueba una pequeña demostración de conversación.</p>
+          <a href="#chat-demo">Abrir chat <span>↗</span></a>
+        </article>
+        <article class="feature-card pink" id="musica">
+          <div class="feature-icon">♫</div><p class="card-kicker">DESCUBRE SONIDOS</p>
+          <h3>Música</h3><p>Un reproductor visual de ejemplo para futuras funciones musicales.</p>
+          <a href="#music-demo">Ver reproductor <span>↗</span></a>
+        </article>
+        <article class="feature-card orange" id="juegos">
+          <div class="feature-icon">▣</div><p class="card-kicker">DIVIÉRTETE</p>
+          <h3>Juegos</h3><p>Prueba el mini juego incluido en esta primera versión.</p>
+          <a href="#game-demo">Jugar ahora <span>↗</span></a>
+        </article>
+      </div>
+    </section>
+
+    <section class="lower-grid">
+      <article class="panel demo-panel" id="perfil-info">
+        <div class="section-heading"><div><p class="eyebrow">PERSONAL</p><h2>Perfil de prueba</h2></div><span class="pill">Demo</span></div>
+        <div class="profile-row"><div class="large-avatar">U</div><div><h3 id="displayName">Usuario NEXA</h3><p class="muted">¡Bienvenido a tu espacio!</p></div></div>
+        <label class="field-label" for="nameInput">Nombre para mostrar</label>
+        <div class="input-row"><input id="nameInput" maxlength="24" placeholder="Escribe tu nombre"><button class="small-btn" id="saveName">Guardar</button></div>
+        <p class="tiny-note" id="profileNotice" aria-live="polite">Este perfil es una demostración guardada en este navegador.</p>
+      </article>
+
+      <article class="panel demo-panel" id="chat-demo">
+        <div class="section-heading"><div><p class="eyebrow">MENSAJES</p><h2>Chat de muestra</h2></div><span class="pill">Demo</span></div>
+        <div class="chat-window" id="chatWindow"><div class="bubble received">¡Hola! Bienvenido a NEXA.</div><div class="bubble sent">¡Gracias! Estoy explorando.</div></div>
+        <form class="input-row" id="chatForm"><input id="chatInput" maxlength="180" placeholder="Escribe un mensaje..." autocomplete="off"><button class="small-btn" type="submit">Enviar</button></form>
+        <p class="tiny-note">Los mensajes solo aparecen en esta demostración; todavía no se envían a otras personas.</p>
+      </article>
+
+      <article class="panel demo-panel" id="music-demo">
+        <div class="section-heading"><div><p class="eyebrow">REPRODUCTOR</p><h2>Zona de música</h2></div><span class="pill">Demo</span></div>
+        <div class="music-card"><div class="album-art">♫</div><div class="track-info"><h3>Tu próxima canción</h3><p class="muted">Añade audio propio cuando conectemos el reproductor.</p></div></div>
+        <div class="music-controls"><button id="playButton" class="play-btn" aria-label="Reproducir demostración">▶</button><span id="playStatus">Reproductor de muestra · Sin audio</span></div>
+      </article>
+
+      <article class="panel demo-panel" id="game-demo">
+        <div class="section-heading"><div><p class="eyebrow">MINI JUEGO</p><h2>Adivina el número</h2></div><span class="pill">Demo</span></div>
+        <p class="muted game-instructions">Estoy pensando en un número del 1 al 10. ¡Intenta adivinarlo!</p>
+        <form class="input-row" id="guessForm"><input id="guessInput" type="number" min="1" max="10" placeholder="1–10" required><button class="small-btn" type="submit">Probar</button></form>
+        <p class="game-message" id="gameMessage" aria-live="polite">¡Suerte!</p>
+        <button class="text-btn" id="newGame">Nuevo número ↻</button>
+      </article>
+    </section>
+    <footer><span>© 2026 NEXA</span><span>Hecho como primer proyecto web.</span></footer>
+  </main>
+</body>
+</html>
