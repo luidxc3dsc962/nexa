@@ -12,6 +12,6 @@
  *    la garantizan las reglas RLS del esquema.
  */
 window.NEXA_CONFIG = {
-  SUPABASE_URL: "",
-  SUPABASE_ANON_KEY: "",
+  SUPABASE_URL: "https://mxudnluyvcegjbcyhyad.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_0BnyabTCcbtHeyurcM6j-g_V7H-86uW",
 };

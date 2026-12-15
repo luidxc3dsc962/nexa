@@ -271,3 +271,11 @@ create policy "media_insert" on storage.objects for insert to authenticated
   with check (bucket_id = 'media' and (storage.foldername(name))[1] = (select auth.uid())::text);
 create policy "media_delete" on storage.objects for delete to authenticated
   using (bucket_id = 'media' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- ---------------------------------------------------------------------
+-- Las funciones de los triggers no deben poder llamarse desde la API
+-- ---------------------------------------------------------------------
+revoke execute on function public.handle_new_user() from public, anon, authenticated;
+revoke execute on function public.notify_follow()   from public, anon, authenticated;
+revoke execute on function public.notify_like()     from public, anon, authenticated;
+revoke execute on function public.notify_comment()  from public, anon, authenticated;

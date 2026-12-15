@@ -106,9 +106,9 @@
       return data;
     };
     const PROFILE = "id,username,full_name,bio,avatar_url,song_title,song_artist,song_url";
-    const AUTHOR = "author:profiles(id,username,avatar_url)";
-    const POST = `id,user_id,media_url,media_type,is_reel,caption,created_at,${AUTHOR},likes(count),comments(count)`;
-    const COMMENT = `id,body,created_at,user_id,${AUTHOR}`;
+    const author = (table) => `author:profiles!${table}_user_id_fkey(id,username,avatar_url)`;
+    const POST = `id,user_id,media_url,media_type,is_reel,caption,created_at,${author("posts")},likes(count),comments(count)`;
+    const COMMENT = `id,body,created_at,user_id,${author("comments")}`;
     const clean = (q) => String(q || "").replace(/[%,()*\\:]/g, " ").trim();
 
     async function upload(file, folder) {
@@ -287,7 +287,7 @@
       },
       async stories() {
         const ids = [uid(), ...(await followingIds())];
-        const rows = ok(await sb.from("stories").select(`id,user_id,media_url,media_type,created_at,${AUTHOR}`)
+        const rows = ok(await sb.from("stories").select(`id,user_id,media_url,media_type,created_at,${author("stories")}`)
           .in("user_id", ids).gt("expires_at", new Date().toISOString()).order("created_at"));
         return groupStories(rows, uid());
       },

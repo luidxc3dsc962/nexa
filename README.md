@@ -17,9 +17,13 @@ NEXA es una red social con identidad propia, inspirada en Instagram. Está hecha
 | Notificaciones | Nuevos seguidores, me gusta y comentarios, con contador de no leídas |
 | Música | Canción en tu perfil: enlace (Spotify, YouTube, SoundCloud…) o archivo de audio |
 
-## Probarlo ahora (modo demo)
+## Estado de la conexión
 
-Sin configurar nada, la app funciona en **modo demo**: las cuentas, publicaciones y mensajes se guardan solo en tu navegador (IndexedDB). Incluye tres cuentas de ejemplo (`nexa`, `luna.art` y `marco.dev`) que responden a tus mensajes de forma automática.
+Esta copia ya está conectada al proyecto de Supabase **PAXIIG** (`js/config.js`), con el esquema de `supabase/schema.sql` instalado.
+
+## Modo demo
+
+Si dejas vacías las claves de `js/config.js`, la app funciona en **modo demo**: las cuentas, publicaciones y mensajes se guardan solo en tu navegador (IndexedDB). Incluye tres cuentas de ejemplo (`nexa`, `luna.art` y `marco.dev`) que responden a tus mensajes de forma automática.
 
 Abre la app con un servidor local:
 
