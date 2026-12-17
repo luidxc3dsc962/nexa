@@ -38,6 +38,9 @@ Hay que aplicar los archivos de `supabase/migrations` en orden. Ninguno borra da
 4. [`2026121604_music_catalog_seed.sql`](supabase/migrations/2026121604_music_catalog_seed.sql) carga 8 pistas con licencia verificada (CC0 1.0 y dominio público) de Wikimedia Commons, con título, artista, licencia y URL de audio. Es idempotente.
 5. [`2026121605_security_hardening.sql`](supabase/migrations/2026121605_security_hardening.sql) revoca el `EXECUTE` público de `public.rls_auto_enable()` (utilidad interna de Supabase que quedaba expuesta por `/rest/v1/rpc/rls_auto_enable` para `anon` y `authenticated`) y lo deja solo para `service_role`. Las funciones `can_view_story*` siguen accesibles para `authenticated` porque las políticas RLS las necesitan.
 6. [`2026121606_stories_read_authenticated.sql`](supabase/migrations/2026121606_stories_read_authenticated.sql) acota la política `stories_read` al rol `authenticated`. Antes se aplicaba a todos los roles y una lectura sin sesión devolvía `401 permission denied for function can_view_story_row` en vez de una lista vacía. Los clientes anónimos ya no reciben datos de historias ni errores de permisos.
+7. [`2026121607_group_chats.sql`](supabase/migrations/2026121607_group_chats.sql) añade la base de los chats de grupo: tablas `conversations` y `conversation_members`, la columna `messages.conversation_id` (nulo en los mensajes directos, que no se tocan), el disparador que mete al creador como propietario y las políticas RLS de grupos y de mensajes de grupo.
+8. [`2026121608_conversations_read_returning.sql`](supabase/migrations/2026121608_conversations_read_returning.sql) deja que el creador lea siempre su grupo para que `insert ... returning` funcione al crearlo (el disparador de membresía es `AFTER INSERT`, así que la política no lo veía y el alta devolvía `42501`).
+9. [`2026121609_group_messages_members_only.sql`](supabase/migrations/2026121609_group_messages_members_only.sql) exige pertenencia vigente para leer mensajes de grupo. Antes quien salía o era expulsado seguía leyendo los mensajes que había escrito.
 
 ```bash
 # con la CLI de Supabase, desde la raíz del repositorio
@@ -48,6 +51,24 @@ supabase db push
 También puedes pegar cada archivo en **SQL Editor** del panel de Supabase y pulsar **Run**.
 
 El catálogo de música (`music_catalog`) se llena desde un proveedor de música licenciada o con pistas propias. Las incluidas son de demostración: CC0 y dominio público, verificadas con la API de Wikimedia Commons. Para un catálogo grande conviene conectar un proveedor con API y credenciales del lado del servidor. La app no descarga audio de Spotify ni de Apple Music y no guarda claves de proveedor en el frontend.
+
+## Chats de grupo
+
+Base de datos lista y probada: `conversations` guarda el grupo (título y creador),
+`conversation_members` quién está dentro y con qué rol, y cada mensaje de grupo es
+una fila de `messages` con `conversation_id` y `receiver_id` nulo. Los mensajes
+directos siguen igual, sin reescribir ni borrar nada.
+
+Reglas comprobadas con cuentas reales: el creador entra como propietario; solo el
+propietario añade o quita miembros, renombra y borra el grupo; cualquier miembro
+escribe y lee; quien no es miembro no ve el grupo, ni sus mensajes, ni puede
+escribir en él; al salir o ser expulsado se pierde el acceso, incluidos los
+mensajes propios.
+
+Falta la interfaz: lista de grupos junto a los mensajes directos, creación con
+selector de personas, vista de conversación con nombre del autor en cada mensaje,
+gestión de miembros, contador de no leídos por grupo y actualización en tiempo
+real (las tablas ya están en la publicación `supabase_realtime`).
 
 ## Estado de la conexión
 
