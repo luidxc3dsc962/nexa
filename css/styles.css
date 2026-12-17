@@ -657,3 +657,35 @@ button.user-row { width: 100%; border: 0; background: none; color: inherit; text
 .hl-name { font-size: 12px; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hl.add .hl-ring { border-style: dashed; color: var(--accent); }
 .profile-tools { margin-top: 10px; }
+
+/* ---------------------------------------------------------------- llamadas de grupo */
+.call-overlay { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px;
+  background: rgba(4, 6, 12, .78); backdrop-filter: blur(6px); }
+.call-box { width: min(880px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px; display: grid; gap: 14px; box-shadow: 0 30px 80px rgba(0, 0, 0, .55); }
+.call-head { display: flex; align-items: center; gap: 10px; }
+.call-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px rgba(84, 214, 155, .16); }
+.call-title { display: grid; flex: 1; min-width: 0; }
+.call-title strong { font-size: 15px; }
+.call-status { color: var(--muted); font-size: 13px; text-align: right; }
+.call-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.call-tile { position: relative; border-radius: 14px; overflow: hidden; background: #0b0f1b; border: 1px solid var(--line);
+  aspect-ratio: 4 / 3; }
+.call-tile video { width: 100%; height: 100%; object-fit: cover; }
+.call-tile.self { border-color: rgba(139, 124, 255, .5); }
+.call-tile.cam-off video { opacity: .12; }
+.call-name { position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: 999px; font-size: 12px;
+  background: rgba(8, 10, 18, .72); }
+.call-hint { text-align: center; }
+.call-actions { display: flex; gap: 12px; justify-content: center; }
+.call-btn { width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel-2);
+  display: grid; place-items: center; cursor: pointer; }
+.call-btn:hover { background: #212840; }
+.call-btn[aria-pressed="false"] { background: rgba(255, 77, 109, .18); border-color: rgba(255, 77, 109, .5); }
+.call-btn.danger { background: var(--like); border-color: var(--like); color: #fff; }
+.call-btn.danger:hover { filter: brightness(1.08); }
+.call-btn:disabled { opacity: .45; cursor: not-allowed; }
+@media (max-width: 620px) {
+  .call-grid { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+  .call-box { padding: 12px; }
+}

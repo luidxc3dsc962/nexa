@@ -586,11 +586,62 @@
       // ----- notificaciones -----
       async notifications() {
         return ok(await sb.from("notifications")
-          .select("id,type,post_id,created_at,read,actor:profiles!notifications_actor_id_fkey(id,username,avatar_url)")
+          .select("id,type,post_id,conversation_id,created_at,read,actor:profiles!notifications_actor_id_fkey(id,username,avatar_url),conversation:conversations!notifications_conversation_id_fkey(id,title)")
           .eq("user_id", uid()).order("created_at", { ascending: false }).limit(50));
       },
       async markNotificationsRead() {
         ok(await sb.from("notifications").update({ read: true }).eq("user_id", uid()).eq("read", false));
+      },
+      async markMessageNotificationsRead(otherId) {
+        await sb.from("notifications").update({ read: true })
+          .eq("user_id", uid()).eq("read", false).eq("type", "message").eq("actor_id", otherId);
+      },
+      async markGroupNotificationsRead(id) {
+        await sb.from("notifications").update({ read: true })
+          .eq("user_id", uid()).eq("read", false).eq("conversation_id", id);
+      },
+      subscribeNotifications(cb) {
+        const ch = sb.channel("ntf-" + uid())
+          .on("postgres_changes",
+            { event: "INSERT", schema: "public", table: "notifications", filter: `user_id=eq.${uid()}` },
+            (payload) => cb(payload.new))
+          .subscribe();
+        return () => sb.removeChannel(ch);
+      },
+
+      // ----- llamadas de grupo -----
+      async startGroupCall(conversationId) {
+        return ok(await sb.from("group_calls")
+          .insert({ conversation_id: conversationId, started_by: uid() })
+          .select("id,conversation_id,started_by,started_at,ended_at").single());
+      },
+      async activeGroupCall(conversationId) {
+        const res = await sb.from("group_calls")
+          .select("id,conversation_id,started_by,started_at,ended_at")
+          .eq("conversation_id", conversationId).is("ended_at", null)
+          .order("started_at", { ascending: false }).limit(1).maybeSingle();
+        if (res.error) throw new Error(translate(res.error.message));
+        return res.data;
+      },
+      async endGroupCall(callId) {
+        ok(await sb.from("group_calls").update({ ended_at: new Date().toISOString() }).eq("id", callId));
+      },
+      async sendCallSignal(callId, conversationId, kind, payload) {
+        return ok(await sb.from("group_call_signals")
+          .insert({ call_id: callId, conversation_id: conversationId, sender_id: uid(), kind, payload: payload || {} })
+          .select("id,sender_id,kind,payload,created_at").single());
+      },
+      async callSignals(callId) {
+        return ok(await sb.from("group_call_signals")
+          .select("id,call_id,sender_id,kind,payload,created_at").eq("call_id", callId).order("id"));
+      },
+      subscribeCallSignals(conversationId, cb) {
+        const ch = sb.channel("call-" + conversationId)
+          .on("postgres_changes",
+            { event: "INSERT", schema: "public", table: "group_call_signals", filter: `conversation_id=eq.${conversationId}` },
+            (payload) => cb(payload.new))
+          .subscribe();
+        return () => sb.removeChannel(ch);
       },
       async unreadCounts() {
         const me = uid();
@@ -754,7 +805,7 @@
     const followingIds = (id = uid()) => s.follows.filter((f) => f.follower_id === id).map((f) => f.following_id);
 
     // Estado nuevo para historias con audiencia (compatible con datos previos).
-    for (const k of ["closeFriends", "storyViews", "storyReactions", "storyAudience", "highlights", "highlightItems", "conversations", "conversationMembers"]) {
+    for (const k of ["closeFriends", "storyViews", "storyReactions", "storyAudience", "highlights", "highlightItems", "conversations", "conversationMembers", "calls", "callSignals"]) {
       if (!Array.isArray(s[k])) s[k] = [];
     }
     const canSeeStory = (st) => {
@@ -769,9 +820,9 @@
       return true;
     };
     const isFollowing = (id) => s.follows.some((f) => f.follower_id === uid() && f.following_id === id);
-    const notify = (to, type, post_id = null) => {
+    const notify = (to, type, post_id = null, conversation_id = null) => {
       if (to === me) return;
-      s.notifications.push({ id: uuid(), user_id: to, actor_id: me, type, post_id, created_at: now(), read: false });
+      s.notifications.push({ id: uuid(), user_id: to, actor_id: me, type, post_id, conversation_id, created_at: now(), read: false });
     };
 
     // Grupos (chats de más de dos personas).
@@ -1067,6 +1118,7 @@
         if (!findUser(otherId)) throw new Error(T("e_account_missing"));
         const msg = { id: uuid(), sender_id: uid(), receiver_id: otherId, body, created_at: now(), read_at: null };
         s.messages.push(msg);
+        notify(otherId, "message");
         await save();
         if (SEED_IDS.includes(otherId)) autoReply(otherId, me);
         return msg;
@@ -1115,6 +1167,7 @@
         if (!isMember(id)) throw new Error(T("e_not_member"));
         const msg = { id: uuid(), sender_id: uid(), receiver_id: null, conversation_id: id, body, created_at: now(), read_at: null };
         s.messages.push(msg);
+        for (const m of groupMembers(id)) if (m.user_id !== msg.sender_id) notify(m.user_id, "group_message", null, id);
         await save();
         emitGroup(msg);
         return { ...msg, sender: author(msg.sender_id) };
@@ -1134,6 +1187,7 @@
         s.conversations.push(c);
         s.conversationMembers.push({ conversation_id: c.id, user_id: uid(), role: "owner", joined_at: now(), last_read_at: now() });
         for (const u of ids) s.conversationMembers.push({ conversation_id: c.id, user_id: u, role: "member", joined_at: now(), last_read_at: now() });
+        for (const u of ids) notify(u, "group_added", null, c.id);
         await save();
         return c;
       },
@@ -1142,6 +1196,7 @@
         for (const u of ids) {
           if (isMember(id, u)) continue;
           s.conversationMembers.push({ conversation_id: id, user_id: u, role: "member", joined_at: now(), last_read_at: now() });
+          notify(u, "group_added", null, id);
         }
         await save();
         return [];
@@ -1178,8 +1233,52 @@
       subscribeMessages(cb) { listeners.add(cb); return () => listeners.delete(cb); },
 
       async notifications() {
-        return s.notifications.filter((n) => n.user_id === uid()).sort(byNew).slice(0, 50).map((n) => ({ ...n, actor: author(n.actor_id) }));
+        return s.notifications.filter((n) => n.user_id === uid()).sort(byNew).slice(0, 50)
+          .map((n) => ({ ...n, actor: author(n.actor_id), conversation: n.conversation_id ? groupById(n.conversation_id) : null }));
       },
+      async markMessageNotificationsRead(otherId) {
+        let changed = false;
+        for (const n of s.notifications) {
+          if (n.user_id === uid() && !n.read && n.type === "message" && n.actor_id === otherId) { n.read = true; changed = true; }
+        }
+        if (changed) await save();
+      },
+      async markGroupNotificationsRead(id) {
+        let changed = false;
+        for (const n of s.notifications) {
+          if (n.user_id === uid() && !n.read && n.conversation_id === id) { n.read = true; changed = true; }
+        }
+        if (changed) await save();
+      },
+      subscribeNotifications() { return () => {}; },
+
+      // ----- llamadas de grupo -----
+      async startGroupCall(conversationId) {
+        if (!isMember(conversationId)) throw new Error(T("e_not_member"));
+        const call = { id: uuid(), conversation_id: conversationId, started_by: uid(), started_at: now(), ended_at: null };
+        s.calls.push(call);
+        for (const m of groupMembers(conversationId)) if (m.user_id !== call.started_by) notify(m.user_id, "group_call", null, conversationId);
+        await save();
+        return call;
+      },
+      async activeGroupCall(conversationId) {
+        const rows = s.calls.filter((c) => c.conversation_id === conversationId && !c.ended_at);
+        return rows.length ? rows[rows.length - 1] : null;
+      },
+      async endGroupCall(callId) {
+        const c = s.calls.find((x) => x.id === callId);
+        if (c && !c.ended_at) { c.ended_at = now(); await save(); }
+      },
+      async sendCallSignal(callId, conversationId, kind, payload) {
+        const sig = { id: s.callSignals.length + 1, call_id: callId, conversation_id: conversationId, sender_id: uid(), kind, payload: payload || {}, created_at: now() };
+        s.callSignals.push(sig);
+        await save();
+        return sig;
+      },
+      async callSignals(callId) {
+        return s.callSignals.filter((x) => x.call_id === callId);
+      },
+      subscribeCallSignals() { return () => {}; },
       async markNotificationsRead() {
         let changed = false;
         for (const n of s.notifications) if (n.user_id === uid() && !n.read) { n.read = true; changed = true; }

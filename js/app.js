@@ -70,6 +70,7 @@
     back: '<path d="M15 5l-7 7 7 7"/>',
     logout: '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l-4-4 4-4M6 12h10"/>',
     mute: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="m17 9 4 6M21 9l-4 6"/>',
+    phone: '<path d="M6.6 3.6 9 4.3a1.5 1.5 0 0 1 1 1.7l-.4 2a1.5 1.5 0 0 0 .4 1.3l3.7 3.7a1.5 1.5 0 0 0 1.3.4l2-.4a1.5 1.5 0 0 1 1.7 1l.7 2.4a1.5 1.5 0 0 1-1 1.9c-3.3 1-8.8-1.2-11.9-4.3S3.7 7.9 4.7 4.6a1.5 1.5 0 0 1 1.9-1z"/>',
     sound: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 8.5a5 5 0 0 1 0 7M19.5 6a8.5 8.5 0 0 1 0 12"/>',
     star: '<path d="m12 3.2 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
     users: '<circle cx="9" cy="8" r="3.3"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5.4a3.3 3.3 0 0 1 0 6.4M18.5 20a6 6 0 0 0-2.4-4.7"/>',
@@ -150,6 +151,13 @@
       : `<span class="dot-live"></span><span>${t("mode_live")}</span>`);
     $("#langSlot").innerHTML = langPicker();
     bindLangPicker($("#langSlot"), () => { renderShell(); route(); });
+    // Avisos en vivo: el icono de Notificaciones se actualiza solo.
+    if (!notifUnsub) {
+      notifUnsub = api.subscribeNotifications(() => {
+        refreshBadges();
+        if (location.hash === "#/notifications") route();
+      });
+    }
   }
 
   function setActive(hash) {
@@ -162,6 +170,8 @@
     else if (hash.startsWith("#/u/") || hash.startsWith("#/p/")) key = "";
     $$(".nav-item[data-key]").forEach((a) => a.classList.toggle("active", a.dataset.key === key));
   }
+
+  let notifUnsub = null;
 
   async function refreshBadges() {
     if (!me) return;
@@ -1548,13 +1558,26 @@
 
   async function viewNotifications(tk) {
     const list = await api.notifications();
-    const text = { follow: t("n_follow"), like: t("n_like"), comment: t("n_comment") };
+    const text = {
+      follow: t("n_follow"), like: t("n_like"), comment: t("n_comment"),
+      message: t("n_message"), group_message: t("n_group_message"),
+      group_added: t("n_group_added"), group_call: t("n_group_call"),
+    };
+    const isGroup = (n) => n.type === "group_message" || n.type === "group_added" || n.type === "group_call";
+    const hrefOf = (n) => {
+      if (n.type === "message") return `#/messages/${encodeURIComponent(n.actor.id)}`;
+      if (isGroup(n) && n.conversation_id) return `#/messages/g/${encodeURIComponent(n.conversation_id)}`;
+      if (n.post_id) return `#/p/${esc(n.post_id)}`;
+      return `#/u/${encodeURIComponent(n.actor.username)}`;
+    };
     const page = paint(tk, `
       <h1 class="page-title">${t("nav_notifications")}</h1>
       ${list.length ? `<div class="card list">${list.map((n) => {
-        const href = n.post_id ? `#/p/${esc(n.post_id)}` : `#/u/${encodeURIComponent(n.actor.username)}`;
-        return `<a class="notif ${n.read ? "" : "unread"}" href="${href}">${avatar(n.actor, "md")}
-          <span><strong>${esc(n.actor.username)}</strong> ${text[n.type] || ""} <span class="muted small">${timeAgo(n.created_at)}</span></span>
+        const where = isGroup(n)
+          ? `<strong>${esc(n.conversation ? n.conversation.title : t("a_group"))}</strong> `
+          : "";
+        return `<a class="notif ${n.read ? "" : "unread"}" href="${hrefOf(n)}">${avatar(n.actor, "md")}
+          <span><strong>${esc(n.actor.username)}</strong> ${text[n.type] || ""} ${where}<span class="muted small">${timeAgo(n.created_at)}</span></span>
           ${n.read ? "" : '<i class="dot"></i>'}</a>`;
       }).join("")}</div>` : emptyState(t("no_notifications"), t("no_notifications_text"))}`, "narrow");
     if (!page) return;
@@ -1578,6 +1601,7 @@
       if (group) {
         gmsgs = await api.groupMessages(groupId);
         api.markGroupRead(groupId).then(refreshBadges).catch(() => {});
+        api.markGroupNotificationsRead(groupId).catch(() => {});
       }
     } else if (otherId) {
       if (otherId === me.id) { go("#/messages"); return; }
@@ -1585,6 +1609,7 @@
       if (other) {
         msgs = await api.messages(otherId);
         api.markRead(otherId).then(refreshBadges).catch(() => {});
+        api.markMessageNotificationsRead(otherId).catch(() => {});
       }
     }
     const hasChat = Boolean(group) || Boolean(other) || Boolean(otherId);
@@ -1630,6 +1655,7 @@
         <div class="chat-head-meta"><strong>${esc(group.title)}</strong>
           <span class="muted small" id="gCount">${t("group_member_count", { n: group.members.length })}</span></div>
         <div class="chat-head-actions">
+          <button type="button" class="icon-btn" data-gcall aria-label="${t("call_group")}" title="${t("call_group")}">${icon("phone")}</button>
           <button type="button" class="icon-btn" data-gmembers aria-label="${t("members")}" title="${t("members")}" aria-expanded="false">${icon("users")}</button>
           ${group.myRole === "owner" ? `<button type="button" class="icon-btn" data-grename aria-label="${t("rename_group")}" title="${t("rename_group")}">${icon("pen")}</button>
           <button type="button" class="icon-btn danger" data-gdelete aria-label="${t("delete_group")}" title="${t("delete_group")}">${icon("trash")}</button>` : ""}
@@ -1869,6 +1895,9 @@
         try { await api.deleteGroup(group.id); toast(t("group_deleted")); go("#/messages"); }
         catch (ex) { toast(ex.message, "error"); }
       };
+      $("[data-gcall]", page).onclick = () => {
+        NexaCall.start({ api, me, group, t, toast, onEnd: refreshBadges });
+      };
       $("[data-gleave]", page).onclick = async () => {
         if (!confirm(t("confirm_leave_group"))) return;
         try { await api.leaveGroup(group.id); toast(t("left_group")); go("#/messages"); }
@@ -1929,7 +1958,11 @@
         refreshConvs();
       }
     });
-    return () => { unsub(); unsubGroups(); };
+    return () => {
+      unsub();
+      unsubGroups();
+      if (window.__nexaCall) window.__nexaCall.close();
+    };
   }
 
   // ---------------------------------------------------------------- cerca de amigos

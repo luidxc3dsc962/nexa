@@ -43,6 +43,7 @@ Hay que aplicar los archivos de `supabase/migrations` en orden. Ninguno borra da
 9. [`2026121609_group_messages_members_only.sql`](supabase/migrations/2026121609_group_messages_members_only.sql) exige pertenencia vigente para leer mensajes de grupo. Antes quien salía o era expulsado seguía leyendo los mensajes que había escrito.
 10. [`2026121610_conversation_read_state.sql`](supabase/migrations/2026121610_conversation_read_state.sql) añade `conversation_members.last_read_at` para contar no leídos por grupo, con política para que cada persona actualice solo su propia fila y permiso de escritura solo sobre esa columna.
 11. [`2026121611_group_unread_count.sql`](supabase/migrations/2026121611_group_unread_count.sql) crea `group_unread_count()`, que devuelve cuántos mensajes de grupo sin leer tiene quien llama, sin exponer los datos de otros grupos.
+12. [`2026121612_notifications_center_calls.sql`](supabase/migrations/2026121612_notifications_center_calls.sql) amplía `notifications` con los avisos de mensaje directo, mensaje de grupo, alta en un grupo y llamada de grupo, y crea `group_calls` y `group_call_signals` para señalizar las llamadas. Solo los miembros del grupo pueden leer y escribir sus señales.
 
 ```bash
 # con la CLI de Supabase, desde la raíz del repositorio
@@ -76,6 +77,25 @@ o borrar el grupo; cualquier miembro puede salir. Los no leídos se cuentan por 
 heredar el historial al entrar) y se suman al total del icono de Mensajes. Los
 mensajes y los cambios de grupo llegan en tiempo real, con la suscripción filtrada
 por conversación para no filtrar datos de otros grupos.
+
+## Centro de notificaciones
+
+Un solo listado reúne todo lo que pasa: nuevos seguidores, me gusta, comentarios,
+mensajes directos, mensajes de grupo, altas en un grupo y llamadas de grupo. Cada
+aviso dice quién lo hizo y, cuando es de un grupo, en qué grupo; al pulsarlo lleva
+al chat o al grupo correspondiente. El icono de Notificaciones se actualiza solo
+cuando llega un aviso, y abrir un chat marca como leídos sus avisos.
+
+## Llamadas de grupo
+
+Desde la cabecera de un grupo, el botón de llamada inicia una llamada de grupo o
+se une a la que ya está en curso. Es WebRTC de malla: cada participante se conecta
+con los demás y la señalización viaja por Supabase Realtime, en la tabla
+`group_call_signals`, que solo pueden leer y escribir los miembros del grupo. La
+cámara y el micrófono se encienden únicamente cuando la persona pulsa el botón;
+no se graba nada y al cerrar la llamada se apagan las pistas. El propietario que
+inicia la llamada la cierra al colgar y los demás reciben el aviso. Si el navegador
+no da acceso a cámara o micrófono, la llamada no se inicia y se muestra el motivo.
 
 ## Estado de la conexión
 
@@ -130,4 +150,4 @@ La clave `anon` es pública por diseño: la seguridad la garantizan las reglas R
 
 ## Estado
 
-Versión 0.6 — historias con editor, audiencias, Cerca de amigos, destacados y archivo, catálogo de música con licencia y chats de grupo con miembros, no leídos y tiempo real, probados con cuentas reales de Supabase. Pendiente: llamadas de voz y video, canales de difusión y centro de notificaciones unificado.
+Versión 0.7 — historias con editor, audiencias, Cerca de amigos, destacados y archivo, catálogo de música con licencia, chats de grupo con miembros, no leídos y tiempo real, centro de notificaciones unificado y llamadas de grupo con WebRTC. Pendiente: canales de difusión.
