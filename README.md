@@ -24,13 +24,18 @@ NEXA es una red social con identidad propia, inspirada en Instagram. Está hecha
 
 Cada historia tiene una audiencia: `followers` (tu historia), `close_friends` (Cerca de amigos) o `custom` (personas elegidas). El editor permite añadir texto con color, stickers, dibujo a mano, rotar la foto o video y elegir música del catálogo con licencia.
 
-La seguridad no depende del navegador: la política RLS de `stories` usa la función `can_view_story(id)`, que deja pasar al dueño y a quien cumpla la audiencia (seguidores, lista de Cerca de amigos o lista personalizada). Añadir una historia de Cerca de amigos a un destacado **no** la hace pública: `highlight_items` también se filtra con `can_view_story`.
+La seguridad no depende del navegador: la política RLS de `stories` usa la función `can_view_story_row()`, que deja pasar al dueño y a quien cumpla la audiencia (seguidores, lista de Cerca de amigos o lista personalizada). Añadir una historia de Cerca de amigos a un destacado **no** la hace pública: `highlight_items` también se filtra con `can_view_story`.
 
 Las historias restringidas se guardan en el bucket privado `stories` y se sirven con URLs firmadas; las historias públicas siguen usando el bucket público `media`.
 
-### Aplicar la migración
+### Aplicar las migraciones
 
-La migración [`supabase/migrations/2026121601_stories_close_friends.sql`](supabase/migrations/2026121601_stories_close_friends.sql) añade las tablas `close_friends`, `story_audience`, `story_views`, `story_reactions`, `story_highlights`, `highlight_items` y `music_catalog`, las columnas nuevas de `stories`, las políticas RLS, el bucket privado `stories` y la función `purge_expired_stories()`. No borra datos existentes.
+Hay que aplicar los archivos de `supabase/migrations` en orden. Ninguno borra datos existentes.
+
+1. [`2026121601_stories_close_friends.sql`](supabase/migrations/2026121601_stories_close_friends.sql) añade las tablas `close_friends`, `story_audience`, `story_views`, `story_reactions`, `story_highlights`, `highlight_items` y `music_catalog`, las columnas nuevas de `stories`, las políticas RLS, el bucket privado `stories` y la función `purge_expired_stories()`.
+2. [`2026121602_stories_read_returning.sql`](supabase/migrations/2026121602_stories_read_returning.sql) corrige la política de lectura de `stories` para que `insert ... returning` funcione: sin esto, publicar una historia desde la app con una cuenta real fallaba con `42501 new row violates row-level security policy`. La comprobación de acceso pasa a `can_view_story_row(id, user_id, audience, expires_at)`, que usa los valores de la propia fila.
+3. [`2026121603_stories_storage_privacy.sql`](supabase/migrations/2026121603_stories_storage_privacy.sql) limita la política antigua `Public media viewing` a los buckets `avatars` y `posts`. Antes incluía `stories`, así que cualquiera, incluso sin sesión, podía descargar el archivo de una historia de Cerca de amigos con su URL directa.
+4. [`2026121604_music_catalog_seed.sql`](supabase/migrations/2026121604_music_catalog_seed.sql) carga 8 pistas con licencia verificada (CC0 1.0 y dominio público) de Wikimedia Commons, con título, artista, licencia y URL de audio. Es idempotente.
 
 ```bash
 # con la CLI de Supabase, desde la raíz del repositorio
@@ -38,9 +43,9 @@ supabase link --project-ref <tu-project-ref>
 supabase db push
 ```
 
-También puedes pegar el archivo en **SQL Editor** del panel de Supabase y pulsar **Run**.
+También puedes pegar cada archivo en **SQL Editor** del panel de Supabase y pulsar **Run**.
 
-El catálogo de música (`music_catalog`) empieza vacío: hay que cargar pistas con licencia (proveedor, `provider_track_id`, `preview_url` y licencia) para que aparezcan en el editor. La app no descarga audio de Spotify ni de Apple Music.
+El catálogo de música (`music_catalog`) se llena desde un proveedor de música licenciada o con pistas propias. Las incluidas son de demostración: CC0 y dominio público, verificadas con la API de Wikimedia Commons. Para un catálogo grande conviene conectar un proveedor con API y credenciales del lado del servidor. La app no descarga audio de Spotify ni de Apple Music y no guarda claves de proveedor en el frontend.
 
 ## Estado de la conexión
 
@@ -95,4 +100,4 @@ La clave `anon` es pública por diseño: la seguridad la garantizan las reglas R
 
 ## Estado
 
-Versión 0.3 — historias con editor, audiencias, Cerca de amigos, destacados y archivo, en modo demo y con Supabase. Pendiente: chats de grupo, llamadas de voz y video, canales de difusión, centro de notificaciones unificado y carga real del catálogo de música con licencia.
+Versión 0.4 — historias con editor, audiencias, Cerca de amigos, destacados y archivo, probadas con cuentas reales de Supabase, y catálogo de música con licencia ya cargado. Pendiente: chats de grupo, llamadas de voz y video, canales de difusión y centro de notificaciones unificado.
