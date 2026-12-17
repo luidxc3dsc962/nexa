@@ -37,6 +37,7 @@ Hay que aplicar los archivos de `supabase/migrations` en orden. Ninguno borra da
 3. [`2026121603_stories_storage_privacy.sql`](supabase/migrations/2026121603_stories_storage_privacy.sql) limita la política antigua `Public media viewing` a los buckets `avatars` y `posts`. Antes incluía `stories`, así que cualquiera, incluso sin sesión, podía descargar el archivo de una historia de Cerca de amigos con su URL directa.
 4. [`2026121604_music_catalog_seed.sql`](supabase/migrations/2026121604_music_catalog_seed.sql) carga 8 pistas con licencia verificada (CC0 1.0 y dominio público) de Wikimedia Commons, con título, artista, licencia y URL de audio. Es idempotente.
 5. [`2026121605_security_hardening.sql`](supabase/migrations/2026121605_security_hardening.sql) revoca el `EXECUTE` público de `public.rls_auto_enable()` (utilidad interna de Supabase que quedaba expuesta por `/rest/v1/rpc/rls_auto_enable` para `anon` y `authenticated`) y lo deja solo para `service_role`. Las funciones `can_view_story*` siguen accesibles para `authenticated` porque las políticas RLS las necesitan.
+6. [`2026121606_stories_read_authenticated.sql`](supabase/migrations/2026121606_stories_read_authenticated.sql) acota la política `stories_read` al rol `authenticated`. Antes se aplicaba a todos los roles y una lectura sin sesión devolvía `401 permission denied for function can_view_story_row` en vez de una lista vacía. Los clientes anónimos ya no reciben datos de historias ni errores de permisos.
 
 ```bash
 # con la CLI de Supabase, desde la raíz del repositorio
