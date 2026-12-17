@@ -824,6 +824,7 @@
         <div class="ed-stage" id="edStage">
           <div class="ed-media" id="edMedia"></div>
           <div class="ed-ovs" id="edOvs"></div>
+          <div class="ed-music" id="edMusic" hidden></div>
           <canvas class="ed-canvas" id="edCanvas" hidden></canvas>
           <label class="ed-empty" id="edEmpty">
             ${icon("camera", "big")}<strong>${t("choose_media")}</strong>
@@ -985,9 +986,21 @@
         $("#edEmojis", dlg).hidden = true;
       };
     });
+    const edMusic = $("#edMusic", dlg);
+    const paintMusic = () => {
+      if (!edMusic) return;
+      edMusic.hidden = !music;
+      edMusic.innerHTML = music
+        ? `<span class="music-chip">${icon("music")}<span class="mc-meta"><strong>${esc(music.title || "")}</strong><span>${esc(music.artist || "")}${music.license ? ` · ${esc(music.license)}` : ""}</span></span></span>
+           <button class="icon-btn" type="button" data-musicdel aria-label="${t("remove_music")}">${icon("close")}</button>`
+        : "";
+      const delSong = $("[data-musicdel]", edMusic);
+      if (delSong) delSong.onclick = () => { music = null; paintMusic(); };
+    };
     $("[data-tool=music]", dlg).onclick = () => {
       openMusicPicker((m) => {
         music = m;
+        paintMusic();
         toast(`${t("music_selected")}: ${m.title}`);
       });
     };

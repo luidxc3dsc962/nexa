@@ -428,6 +428,13 @@ body.authed .shell { display: block; }
 .music-chip .mc-meta { display: grid; line-height: 1.15; min-width: 0; }
 .music-chip .mc-meta strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .music-chip .mc-meta span { font-size: 11px; opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-music {
+  position: absolute; left: 12px; bottom: 12px; z-index: 6; display: flex; align-items: center; gap: 6px;
+  max-width: calc(100% - 24px);
+}
+.ed-music[hidden] { display: none; }
+.ed-music .music-chip { position: static; left: auto; bottom: auto; }
+.ed-music .icon-btn { background: rgba(8,10,18,.55); color: #fff; backdrop-filter: blur(8px); width: 28px; height: 28px; }
 .cf-watermark {
   position: absolute; top: 82%; left: 50%; transform: translate(-50%,-50%) rotate(-14deg); z-index: 1;
   display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 99px;

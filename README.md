@@ -22,7 +22,7 @@ NEXA es una red social con identidad propia, inspirada en Instagram. Está hecha
 
 ## Historias, Cerca de amigos y destacados
 
-Cada historia tiene una audiencia: `followers` (tu historia), `close_friends` (Cerca de amigos) o `custom` (personas elegidas). El editor permite añadir texto con color, stickers, dibujo a mano, rotar la foto o video y elegir música del catálogo con licencia.
+Cada historia tiene una audiencia: `followers` (tu historia), `close_friends` (Cerca de amigos) o `custom` (personas elegidas). El editor permite añadir texto con color, stickers, dibujo a mano, rotar la foto o video y elegir música del catálogo con licencia; la pista elegida se muestra en el lienzo con su título y artista, y se puede quitar antes de publicar.
 
 La seguridad no depende del navegador: la política RLS de `stories` usa la función `can_view_story_row()`, que deja pasar al dueño y a quien cumpla la audiencia (seguidores, lista de Cerca de amigos o lista personalizada). Añadir una historia de Cerca de amigos a un destacado **no** la hace pública: `highlight_items` también se filtra con `can_view_story`.
 
@@ -36,6 +36,7 @@ Hay que aplicar los archivos de `supabase/migrations` en orden. Ninguno borra da
 2. [`2026121602_stories_read_returning.sql`](supabase/migrations/2026121602_stories_read_returning.sql) corrige la política de lectura de `stories` para que `insert ... returning` funcione: sin esto, publicar una historia desde la app con una cuenta real fallaba con `42501 new row violates row-level security policy`. La comprobación de acceso pasa a `can_view_story_row(id, user_id, audience, expires_at)`, que usa los valores de la propia fila.
 3. [`2026121603_stories_storage_privacy.sql`](supabase/migrations/2026121603_stories_storage_privacy.sql) limita la política antigua `Public media viewing` a los buckets `avatars` y `posts`. Antes incluía `stories`, así que cualquiera, incluso sin sesión, podía descargar el archivo de una historia de Cerca de amigos con su URL directa.
 4. [`2026121604_music_catalog_seed.sql`](supabase/migrations/2026121604_music_catalog_seed.sql) carga 8 pistas con licencia verificada (CC0 1.0 y dominio público) de Wikimedia Commons, con título, artista, licencia y URL de audio. Es idempotente.
+5. [`2026121605_security_hardening.sql`](supabase/migrations/2026121605_security_hardening.sql) revoca el `EXECUTE` público de `public.rls_auto_enable()` (utilidad interna de Supabase que quedaba expuesta por `/rest/v1/rpc/rls_auto_enable` para `anon` y `authenticated`) y lo deja solo para `service_role`. Las funciones `can_view_story*` siguen accesibles para `authenticated` porque las políticas RLS las necesitan.
 
 ```bash
 # con la CLI de Supabase, desde la raíz del repositorio
@@ -100,4 +101,4 @@ La clave `anon` es pública por diseño: la seguridad la garantizan las reglas R
 
 ## Estado
 
-Versión 0.4 — historias con editor, audiencias, Cerca de amigos, destacados y archivo, probadas con cuentas reales de Supabase, y catálogo de música con licencia ya cargado. Pendiente: chats de grupo, llamadas de voz y video, canales de difusión y centro de notificaciones unificado.
+Versión 0.5 — historias con editor, audiencias, Cerca de amigos, destacados y archivo, probadas con cuentas reales de Supabase, y catálogo de música con licencia ya cargado. Pendiente: chats de grupo, llamadas de voz y video, canales de difusión y centro de notificaciones unificado.
