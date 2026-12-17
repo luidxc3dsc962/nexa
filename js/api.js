@@ -254,7 +254,12 @@
       async signUp({ email, password, username }) {
         username = normalizeUsername(username);
         validateUsername(username);
-        const taken = ok(await sb.from("profiles").select("id").eq("username", username).maybeSingle());
+        // Con la función se puede comprobar sin sesión; el select directo se
+        // queda como respaldo por si la función no está en la base.
+        const rpcTaken = await sb.rpc("username_taken", { name: username });
+        const taken = rpcTaken.error
+          ? ok(await sb.from("profiles").select("id").eq("username", username).maybeSingle())
+          : rpcTaken.data === true;
         if (taken) throw new Error(T("e_username_taken"));
         const data = ok(await sb.auth.signUp({
           email: String(email).trim(),
