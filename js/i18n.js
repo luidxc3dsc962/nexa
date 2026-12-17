@@ -103,6 +103,7 @@
       call_calling: "Llamando…", call_connected: "En llamada", call_incoming: "te está llamando",
       call_accept: "Aceptar", call_decline: "Rechazar", call_declined: "La llamada fue rechazada",
       call_no_answer: "Sin respuesta", call_user: "Llamar a esta persona", n_direct_call: "te llamó",
+      call_net_error: "No se pudo conectar el audio y el vídeo", call_net_hint: "La red no permitió abrir la conexión. Si sigue igual, hace falta un servidor TURN: revisa la conexión de las dos personas.",
       schedule_post: "Programar (opcional)", e_publish_at: "La fecha de publicación no es válida.",
       channel_scheduled: "Programada", channel_scheduled_ok: "Publicación programada", cancel_scheduled: "Cancelar programación",
 
@@ -257,6 +258,7 @@
       call_calling: "Calling…", call_connected: "On call", call_incoming: "is calling you",
       call_accept: "Accept", call_decline: "Decline", call_declined: "The call was declined",
       call_no_answer: "No answer", call_user: "Call this person", n_direct_call: "called you",
+      call_net_error: "Could not connect the audio and video", call_net_hint: "The network did not allow the connection. If it keeps happening, a TURN server is needed: check both connections.",
       schedule_post: "Schedule (optional)", e_publish_at: "The publish date is not valid.",
       channel_scheduled: "Scheduled", channel_scheduled_ok: "Post scheduled", cancel_scheduled: "Cancel schedule",
 
@@ -410,6 +412,7 @@
       call_calling: "Chamando…", call_connected: "Em chamada", call_incoming: "está te chamando",
       call_accept: "Aceitar", call_decline: "Recusar", call_declined: "A chamada foi recusada",
       call_no_answer: "Sem resposta", call_user: "Ligar para esta pessoa", n_direct_call: "te ligou",
+      call_net_error: "Não foi possível conectar o áudio e o vídeo", call_net_hint: "A rede não permitiu abrir a conexão. Se continuar assim, é preciso um servidor TURN: verifica a conexão das duas pessoas.",
       schedule_post: "Programar (opcional)", e_publish_at: "A data de publicação não é válida.",
       channel_scheduled: "Programada", channel_scheduled_ok: "Publicação programada", cancel_scheduled: "Cancelar programação",
 
@@ -563,6 +566,7 @@
       call_calling: "Appel en cours…", call_connected: "En appel", call_incoming: "vous appelle",
       call_accept: "Accepter", call_decline: "Refuser", call_declined: "L'appel a été refusé",
       call_no_answer: "Pas de réponse", call_user: "Appeler cette personne", n_direct_call: "vous a appelé",
+      call_net_error: "Impossible de connecter l'audio et la vidéo", call_net_hint: "Le réseau n'a pas permis d'ouvrir la connexion. Si cela persiste, il faut un serveur TURN : vérifiez la connexion des deux personnes.",
       schedule_post: "Programmer (facultatif)", e_publish_at: "La date de publication n'est pas valide.",
       channel_scheduled: "Programmée", channel_scheduled_ok: "Publication programmée", cancel_scheduled: "Annuler la programmation",
 

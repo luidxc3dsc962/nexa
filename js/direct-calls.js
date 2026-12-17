@@ -10,7 +10,11 @@
 (() => {
   "use strict";
 
-  const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+  const ICE = {
+    iceServers: (window.NEXA_CONFIG && Array.isArray(window.NEXA_CONFIG.ICE_SERVERS) && window.NEXA_CONFIG.ICE_SERVERS.length)
+      ? window.NEXA_CONFIG.ICE_SERVERS
+      : [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }],
+  };
 
   const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -64,9 +68,24 @@
     const st = {
       call, pc: null, local: null, pending: [], unsub: null, closed: false,
       audio: true, video: true, remoteDesc: false, timer: null, answered: false,
+      seen: new Set(), poll: null, netTimer: null, netWarned: false,
     };
 
     const setStatus = (text) => { if (text) statusEl.textContent = text; };
+
+    // Si la negociación termina pero los medios no llegan, se avisa en vez de
+    // dejar la llamada en «preparando» para siempre.
+    function watchNetwork() {
+      if (st.netTimer || st.closed) return;
+      st.netTimer = setTimeout(() => {
+        st.netTimer = null;
+        const pc = st.pc;
+        if (st.closed || !pc || pc.connectionState === "connected") return;
+        st.netWarned = true;
+        setStatus(t("call_net_error"));
+        hintEl.textContent = t("call_net_hint");
+      }, 18000);
+    }
 
     function ensurePc() {
       if (st.pc) return st.pc;
@@ -80,8 +99,11 @@
         if (remoteVideo) remoteVideo.srcObject = e.streams[0];
       };
       pc.onconnectionstatechange = () => {
-        if (pc.connectionState === "connected") setStatus(t("call_connected"));
-        else if (pc.connectionState === "failed") { try { pc.restartIce(); } catch (err) { /* se reintenta con la próxima señal */ } }
+        if (pc.connectionState === "connected") {
+          if (st.netTimer) { clearTimeout(st.netTimer); st.netTimer = null; }
+          st.netWarned = false;
+          setStatus(t("call_connected"));
+        } else if (pc.connectionState === "failed") { try { pc.restartIce(); } catch (err) { /* se reintenta con la próxima señal */ } }
       };
       return pc;
     }
@@ -111,6 +133,10 @@
 
     async function onSignal(sig) {
       if (!sig || st.closed || sig.sender_id === me.id) return;
+      if (sig.id) {
+        if (st.seen.has(sig.id)) return;
+        st.seen.add(sig.id);
+      }
       const p = sig.payload || {};
       if (sig.kind === "accept") {
         st.answered = true;
@@ -127,6 +153,7 @@
         const a = await pc.createAnswer();
         await pc.setLocalDescription(a);
         await send("answer", { sdp: a.sdp, type: a.type });
+        watchNetwork();
         return;
       }
       if (sig.kind === "answer") {
@@ -135,6 +162,7 @@
           await pc.setRemoteDescription({ type: "answer", sdp: p.sdp });
           st.remoteDesc = true;
           for (const c of st.pending.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+          watchNetwork();
         }
         return;
       }
@@ -158,6 +186,8 @@
       st.closed = true;
       window.__nexaDirect = null;
       if (st.timer) clearTimeout(st.timer);
+      if (st.poll) { clearInterval(st.poll); st.poll = null; }
+      if (st.netTimer) { clearTimeout(st.netTimer); st.netTimer = null; }
       if (st.unsub) { try { st.unsub(); } catch (e) { /* canal ya cerrado */ } }
       if (st.pc) { try { st.pc.close(); } catch (e) { /* ya cerrada */ } }
       if (st.local) for (const track of st.local.getTracks()) track.stop();
@@ -225,6 +255,23 @@
         const past = await api.directCallSignals(st.call.id);
         for (const sig of past) await onSignal(sig);
       } catch (e) { /* si falla, el tiempo real sigue funcionando */ }
+
+      // Respaldo por si el tiempo real pierde una señal (por ejemplo, si llega
+      // mientras el canal todavía se está uniendo): se releen las señales unos
+      // segundos y se aplican las que falten, sin repetir las ya vistas.
+      st.poll = setInterval(async () => {
+        if (st.closed) { clearInterval(st.poll); st.poll = null; return; }
+        if (st.pc && st.pc.connectionState === "connected") {
+          clearInterval(st.poll); st.poll = null; return;
+        }
+        try {
+          const list = await api.directCallSignals(st.call.id);
+          for (const sig of list) await onSignal(sig);
+        } catch (e) { /* se reintenta en el siguiente ciclo */ }
+      }, 3000);
+      setTimeout(() => {
+        if (st.poll) { clearInterval(st.poll); st.poll = null; }
+      }, 60000);
 
       if (incoming) {
         try { await api.acceptDirectCall(st.call.id); } catch (e) { /* la señal sigue valiendo */ }

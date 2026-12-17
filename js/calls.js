@@ -9,7 +9,11 @@
 (() => {
   "use strict";
 
-  const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+  const ICE = {
+    iceServers: (window.NEXA_CONFIG && Array.isArray(window.NEXA_CONFIG.ICE_SERVERS) && window.NEXA_CONFIG.ICE_SERVERS.length)
+      ? window.NEXA_CONFIG.ICE_SERVERS
+      : [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }],
+  };
 
   const node = (tag, cls, html) => {
     const n = document.createElement(tag);
