@@ -261,6 +261,7 @@
     [/^#\/search$/, viewSearch],
     [/^#\/reels$/, viewReels],
     [/^#\/messages$/, (tk) => viewInbox(tk, null)],
+    [/^#\/messages\/g\/([^/]+)$/, (tk, id) => viewInbox(tk, null, id)],
     [/^#\/messages\/([^/]+)$/, viewInbox],
     [/^#\/notifications$/, viewNotifications],
     [/^#\/u\/([^/]+)$/, viewProfile],
@@ -1562,11 +1563,23 @@
     }
   }
 
-  async function viewInbox(tk, otherId) {
-    const convs = await api.conversations();
+  async function viewInbox(tk, otherId, groupId) {
+    const [convs, groups, following] = await Promise.all([
+      api.conversations(),
+      api.groupConversations(),
+      api.listFollows(me.id, "following").catch(() => []),
+    ]);
     let other = null;
     let msgs = [];
-    if (otherId) {
+    let group = null;
+    let gmsgs = [];
+    if (groupId) {
+      group = await api.group(groupId);
+      if (group) {
+        gmsgs = await api.groupMessages(groupId);
+        api.markGroupRead(groupId).then(refreshBadges).catch(() => {});
+      }
+    } else if (otherId) {
       if (otherId === me.id) { go("#/messages"); return; }
       other = await api.getProfile(otherId);
       if (other) {
@@ -1574,9 +1587,21 @@
         api.markRead(otherId).then(refreshBadges).catch(() => {});
       }
     }
+    const hasChat = Boolean(group) || Boolean(other) || Boolean(otherId);
+
     const msgHtml = (m) => {
       const mine = m.sender_id === me.id;
       return `<div data-mid="${esc(m.id)}" class="msg ${mine ? "out" : "in"}" data-tr-scope><span class="tr-text">${esc(m.body)}</span><time>${timeAgo(m.created_at)}${mine ? "" : ` · ${trButton()}`}</time></div>`;
+    };
+    const memberById = new Map((group ? group.members : []).map((u) => [u.id, u]));
+    const senderOf = (m) => m.sender || memberById.get(m.sender_id) || { id: m.sender_id, username: t("someone"), avatar_url: "" };
+    const gMsgHtml = (m) => {
+      const mine = m.sender_id === me.id;
+      const who = senderOf(m);
+      return `<div data-mid="${esc(m.id)}" class="msg gmsg ${mine ? "out" : "in"}" data-tr-scope>
+        ${mine ? "" : `<span class="msg-who">${esc(who.username)}</span>`}
+        <span class="tr-text">${esc(m.body)}</span>
+        <time>${timeAgo(m.created_at)}${mine ? "" : ` · ${trButton()}`}</time></div>`;
     };
     const convHtml = (c) => `
       <a class="conv ${other && c.other.id === other.id ? "active" : ""}" href="#/messages/${encodeURIComponent(c.other.id)}">
@@ -1585,25 +1610,62 @@
           <span class="muted small">${c.last.sender_id === me.id ? `${t("you")}: ` : ""}${esc(trunc(c.last.body, 38))} · ${timeAgo(c.last.created_at)}</span></span>
         ${c.unread && !(other && c.other.id === other.id) ? '<i class="dot"></i>' : ""}
       </a>`;
+    const gConvHtml = (g) => {
+      const active = Boolean(group && g.id === group.id);
+      const last = g.last;
+      return `
+      <a class="conv ${active ? "active" : ""}" href="#/messages/g/${encodeURIComponent(g.id)}">
+        <span class="gavatar">${icon("users")}</span>
+        <span class="user-meta"><strong>${esc(g.title)}</strong>
+          <span class="muted small">${last ? `${last.sender_id === me.id ? `${t("you")}: ` : ""}${esc(trunc(last.body, 34))} · ${timeAgo(last.created_at)}` : t("group_member_count", { n: g.members })}</span></span>
+        ${g.unread && !active ? `<i class="unread-n">${g.unread > 9 ? "9+" : g.unread}</i>` : ""}
+      </a>`;
+    };
+    const groupListHtml = (rows) => rows.length ? `<p class="side-label">${t("groups")}</p>${rows.map(gConvHtml).join("")}` : "";
+
+    const groupPane = group ? `
+      <header class="chat-head">
+        <a class="icon-btn back" href="#/messages" aria-label="${t("back")}">${icon("back")}</a>
+        <span class="gavatar sm">${icon("users")}</span>
+        <div class="chat-head-meta"><strong>${esc(group.title)}</strong>
+          <span class="muted small" id="gCount">${t("group_member_count", { n: group.members.length })}</span></div>
+        <div class="chat-head-actions">
+          <button type="button" class="icon-btn" data-gmembers aria-label="${t("members")}" title="${t("members")}" aria-expanded="false">${icon("users")}</button>
+          ${group.myRole === "owner" ? `<button type="button" class="icon-btn" data-grename aria-label="${t("rename_group")}" title="${t("rename_group")}">${icon("pen")}</button>
+          <button type="button" class="icon-btn danger" data-gdelete aria-label="${t("delete_group")}" title="${t("delete_group")}">${icon("trash")}</button>` : ""}
+          <button type="button" class="icon-btn" data-gleave aria-label="${t("leave_group")}" title="${t("leave_group")}">${icon("logout")}</button>
+        </div>
+      </header>
+      <div class="gmembers" id="gMembers" hidden></div>
+      <div class="chat-log" id="chatLog">${gmsgs.length ? gmsgs.map(gMsgHtml).join("") : `<p class="muted center pad" id="noMsgs">${t("group_empty_text")}</p>`}</div>
+      <form class="chat-form" id="chatForm"><input name="body" maxlength="2000" placeholder="${t("group_write_ph")}" autocomplete="off" aria-label="${t("message")}"><button class="btn primary small" type="submit">${t("send")}</button></form>`
+      : null;
+
     const page = paint(tk, `
-      <div class="inbox card ${other ? "has-chat" : ""}">
+      <div class="inbox card ${hasChat ? "has-chat" : ""}">
         <section class="conv-pane">
           <h1 class="pane-title">${t("nav_messages")}</h1>
+          <div class="conv-tools"><button class="btn primary small" type="button" id="newGroup">${icon("users")}${t("new_group")}</button></div>
           <label class="search-box small">${icon("search")}<input id="newChat" type="search" placeholder="${t("who_to_write")}" autocomplete="off" aria-label="${t("search_person")}"></label>
           <div id="newChatResults" class="list"></div>
-          <div class="list" id="convList">${convs.length ? convs.map(convHtml).join("") : `<p class="muted pad">${t("no_conversations")}</p>`}</div>
+          <div class="list" id="convList">
+            <div id="groupList">${groupListHtml(groups)}</div>
+            <div id="dmList">${convs.length ? convs.map(convHtml).join("") : `<p class="muted pad">${t("no_conversations")}</p>`}</div>
+          </div>
         </section>
         <section class="chat-pane">
-          ${other ? `
+          ${groupPane || (group
+            ? emptyState(t("e_group_gone"))
+            : other ? `
             <header class="chat-head">
               <a class="icon-btn back" href="#/messages" aria-label="${t("back")}">${icon("back")}</a>
               <a class="user-chip" href="#/u/${encodeURIComponent(other.username)}">${avatar(other, "sm")}<strong>${esc(other.username)}</strong></a>
             </header>
             <div class="chat-log" id="chatLog">${msgs.length ? msgs.map(msgHtml).join("") : `<p class="muted center pad" id="noMsgs">${esc(t("first_message", { u: other.username }))}</p>`}</div>
             <form class="chat-form" id="chatForm"><input name="body" maxlength="2000" placeholder="${t("write_message_ph")}" autocomplete="off" aria-label="${t("message")}"><button class="btn primary small" type="submit">${t("send")}</button></form>`
-            : otherId
-              ? emptyState(t("account_missing"))
-              : `<div class="chat-empty">${icon("send", "big")}<h2>${t("your_messages")}</h2><p class="muted">${t("your_messages_text")}</p></div>`}
+              : otherId
+                ? emptyState(t("account_missing"))
+                : `<div class="chat-empty">${icon("send", "big")}<h2>${t("your_messages")}</h2><p class="muted">${t("your_messages_text")}</p></div>`)}
         </section>
       </div>`, "wide inbox-page");
     if (!page) return;
@@ -1626,19 +1688,202 @@
 
     const refreshConvs = async () => {
       try {
-        const list = await api.conversations();
-        const box = $("#convList", page);
-        if (box && list.length) box.innerHTML = list.map(convHtml).join("");
+        const [list, gl] = await Promise.all([api.conversations(), api.groupConversations()]);
+        const dm = $("#dmList", page);
+        if (dm) dm.innerHTML = list.length ? list.map(convHtml).join("") : `<p class="muted pad">${t("no_conversations")}</p>`;
+        const gb = $("#groupList", page);
+        if (gb) gb.innerHTML = groupListHtml(gl);
       } catch (e) { /* se actualiza en la próxima visita */ }
     };
 
+    // ---------------------------------------------------------- crear grupo
+    const peopleList = (rows) => rows.filter((u) => u.id !== me.id);
+
+    const pickerDialog = ({ title, onPick, isPicked, footer }) => {
+      const dlg = $("#listDialog");
+      dlg.innerHTML = `
+        <div class="dlg-head"><h2>${esc(title)}</h2>
+          <button type="button" class="icon-btn" data-x aria-label="${t("close")}">${icon("close")}</button></div>
+        <div class="dlg-body stack">
+          <label class="search-box small">${icon("search")}<input type="search" id="pickQ" placeholder="${t("search_person")}" autocomplete="off" aria-label="${t("search_person")}"></label>
+          <div id="pickRes" class="list"></div>
+          ${footer || ""}
+        </div>`;
+      $("[data-x]", dlg).onclick = () => dlg.close();
+      const box = $("#pickRes", dlg);
+      const draw = (rows) => {
+        const list = peopleList(rows);
+        if (!list.length) { box.innerHTML = `<p class="muted pad">${t("no_results")}</p>`; return; }
+        box.innerHTML = list.map((u) => `
+          <button class="user-row pick" type="button" data-pick="${esc(u.id)}" aria-pressed="${isPicked(u.id) ? "true" : "false"}">
+            ${avatar(u, "md")}
+            <span class="user-meta"><strong>${esc(u.username)}</strong>${u.full_name ? `<span class="muted small">${esc(u.full_name)}</span>` : ""}</span>
+            <span class="pick-mark">${icon("check")}</span>
+          </button>`).join("");
+        $$("[data-pick]", box).forEach((b) => {
+          b.onclick = () => onPick(list.find((u) => u.id === b.dataset.pick), b);
+        });
+      };
+      let tq = null;
+      $("#pickQ", dlg).addEventListener("input", (e) => {
+        clearTimeout(tq);
+        const q = e.target.value.trim();
+        tq = setTimeout(async () => {
+          try { draw(q ? await api.searchProfiles(q) : following); }
+          catch (err) { box.innerHTML = `<p class="form-error">${esc(err.message)}</p>`; }
+        }, 220);
+      });
+      draw(following);
+      dlg.showModal();
+      setTimeout(() => $("#pickQ", dlg)?.focus(), 40);
+      return dlg;
+    };
+
+    const openNewGroup = () => {
+      const chosen = new Map();
+      const dlg = $("#listDialog");
+      dlg.innerHTML = `
+        <div class="dlg-head"><h2>${t("new_group")}</h2>
+          <button type="button" class="icon-btn" data-x aria-label="${t("close")}">${icon("close")}</button></div>
+        <div class="dlg-body stack">
+          <input class="input" name="title" maxlength="80" placeholder="${t("group_title_ph")}" aria-label="${t("group_title_ph")}">
+          <p class="muted small">${t("group_pick_members")}</p>
+          <label class="search-box small">${icon("search")}<input type="search" id="pickQ" placeholder="${t("search_person")}" autocomplete="off" aria-label="${t("search_person")}"></label>
+          <div id="pickRes" class="list"></div>
+          <div class="row"><button class="btn primary" type="button" data-gcreate>${t("create_group")}</button></div>
+        </div>`;
+      $("[data-x]", dlg).onclick = () => dlg.close();
+      const box = $("#pickRes", dlg);
+      const draw = (rows) => {
+        const list = peopleList(rows);
+        if (!list.length) { box.innerHTML = `<p class="muted pad">${t("no_results")}</p>`; return; }
+        box.innerHTML = list.map((u) => `
+          <button class="user-row pick" type="button" data-pick="${esc(u.id)}" aria-pressed="${chosen.has(u.id) ? "true" : "false"}">
+            ${avatar(u, "md")}
+            <span class="user-meta"><strong>${esc(u.username)}</strong>${u.full_name ? `<span class="muted small">${esc(u.full_name)}</span>` : ""}</span>
+            <span class="pick-mark">${icon("check")}</span>
+          </button>`).join("");
+        $$("[data-pick]", box).forEach((b) => {
+          b.onclick = () => {
+            const id = b.dataset.pick;
+            const u = list.find((x) => x.id === id);
+            if (chosen.has(id)) chosen.delete(id);
+            else if (u) chosen.set(id, u);
+            b.setAttribute("aria-pressed", chosen.has(id) ? "true" : "false");
+          };
+        });
+      };
+      let tq = null;
+      $("#pickQ", dlg).addEventListener("input", (e) => {
+        clearTimeout(tq);
+        const q = e.target.value.trim();
+        tq = setTimeout(async () => {
+          try { draw(q ? await api.searchProfiles(q) : following); }
+          catch (err) { box.innerHTML = `<p class="form-error">${esc(err.message)}</p>`; }
+        }, 220);
+      });
+      $("[data-gcreate]", dlg).onclick = async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const conv = await api.createGroup($("[name=title]", dlg).value, [...chosen.keys()]);
+          dlg.close();
+          toast(t("group_created"));
+          go(`#/messages/g/${encodeURIComponent(conv.id)}`);
+        } catch (ex) { toast(ex.message, "error"); btn.disabled = false; }
+      };
+      draw(following);
+      dlg.showModal();
+      setTimeout(() => $("[name=title]", dlg)?.focus(), 40);
+    };
+    $("#newGroup", page).onclick = openNewGroup;
+
+    // ---------------------------------------------------------- panel del grupo
+    const drawMembers = () => {
+      const box = $("#gMembers", page);
+      if (!box || !group) return;
+      box.innerHTML = `
+        <div class="gmembers-head">
+          <strong>${t("members")} · ${group.members.length}</strong>
+          ${group.myRole === "owner" ? `<button class="btn ghost small" type="button" data-gadd>${icon("plus")}${t("add_members")}</button>` : ""}
+        </div>
+        <div class="list">
+          ${group.members.map((u) => `
+            <div class="user-row">
+              ${avatar(u, "md")}
+              <span class="user-meta"><strong>${esc(u.username)}</strong>${u.role === "owner" ? `<span class="muted small">${t("group_owner")}</span>` : ""}</span>
+              ${group.myRole === "owner" && u.role !== "owner" ? `<button class="icon-btn" type="button" data-gremove="${esc(u.id)}" data-name="${esc(u.username)}" aria-label="${t("remove_member")}" title="${t("remove_member")}">${icon("close")}</button>` : ""}
+            </div>`).join("")}
+        </div>`;
+      const count = $("#gCount", page);
+      if (count) count.textContent = t("group_member_count", { n: group.members.length });
+      const add = $("[data-gadd]", box);
+      if (add) add.onclick = openAddMembers;
+      $$("[data-gremove]", box).forEach((b) => {
+        b.onclick = async () => {
+          if (!confirm(t("confirm_remove_member", { u: b.dataset.name }))) return;
+          try {
+            await api.removeGroupMember(group.id, b.dataset.gremove);
+            toast(t("member_removed"));
+            go(location.hash);
+          } catch (ex) { toast(ex.message, "error"); }
+        };
+      });
+    };
+
+    const openAddMembers = () => {
+      const dlg = pickerDialog({
+        title: t("add_members"),
+        isPicked: (id) => group.members.some((u) => u.id === id),
+        onPick: async (u, btn) => {
+          if (!u || group.members.some((x) => x.id === u.id)) return;
+          btn.disabled = true;
+          try {
+            await api.addGroupMembers(group.id, [u.id]);
+            group.members.push({ ...u, role: "member" });
+            btn.setAttribute("aria-pressed", "true");
+            toast(t("member_added"));
+            drawMembers();
+          } catch (ex) { toast(ex.message, "error"); btn.disabled = false; }
+        },
+      });
+    };
+
+    if (group) {
+      drawMembers();
+      const panel = $("#gMembers", page);
+      $("[data-gmembers]", page).onclick = (e) => {
+        panel.hidden = !panel.hidden;
+        e.currentTarget.setAttribute("aria-expanded", panel.hidden ? "false" : "true");
+      };
+      const rename = $("[data-grename]", page);
+      if (rename) rename.onclick = async () => {
+        const title = await askText(t("rename_group"), group.title, t("group_title_ph"));
+        if (!title || title === group.title) return;
+        try { await api.renameGroup(group.id, title); toast(t("group_renamed")); go(location.hash); }
+        catch (ex) { toast(ex.message, "error"); }
+      };
+      const del = $("[data-gdelete]", page);
+      if (del) del.onclick = async () => {
+        if (!confirm(t("confirm_delete_group"))) return;
+        try { await api.deleteGroup(group.id); toast(t("group_deleted")); go("#/messages"); }
+        catch (ex) { toast(ex.message, "error"); }
+      };
+      $("[data-gleave]", page).onclick = async () => {
+        if (!confirm(t("confirm_leave_group"))) return;
+        try { await api.leaveGroup(group.id); toast(t("left_group")); go("#/messages"); }
+        catch (ex) { toast(ex.message, "error"); }
+      };
+    }
+
+    // ---------------------------------------------------------- envío y tiempo real
     const log = $("#chatLog", page);
     const scrollDown = () => { if (log) log.scrollTop = log.scrollHeight; };
     scrollDown();
-    const append = (m) => {
+    const append = (m, render) => {
       if (!log || $(`[data-mid="${CSS.escape(m.id)}"]`, log)) return;
       $("#noMsgs", page)?.remove();
-      log.insertAdjacentHTML("beforeend", msgHtml(m));
+      log.insertAdjacentHTML("beforeend", render(m));
       scrollDown();
     };
 
@@ -1651,14 +1896,21 @@
         const body = input.value.trim();
         if (!body) return;
         input.value = "";
-        try { append(await api.sendMessage(other.id, body)); refreshConvs(); }
-        catch (ex) { input.value = body; toast(ex.message, "error"); }
+        try {
+          if (group) {
+            const m = await api.sendGroupMessage(group.id, body);
+            append({ ...m, sender: me }, gMsgHtml);
+          } else {
+            append(await api.sendMessage(other.id, body), msgHtml);
+          }
+          refreshConvs();
+        } catch (ex) { input.value = body; toast(ex.message, "error"); }
       };
     }
 
     const unsub = api.subscribeMessages((m) => {
       if (other && m.sender_id === other.id) {
-        append(m);
+        append(m, msgHtml);
         api.markRead(other.id).then(refreshConvs).catch(() => {});
       } else {
         toast(t("new_message"));
@@ -1666,7 +1918,18 @@
         refreshConvs();
       }
     });
-    return unsub;
+    const groupIds = [...new Set([...groups.map((g) => g.id), ...(group ? [group.id] : [])])];
+    const unsubGroups = api.subscribeGroups(groupIds, (m) => {
+      if (group && m.conversation_id === group.id) {
+        append(m, gMsgHtml);
+        if (m.sender_id !== me.id) api.markGroupRead(group.id).then(refreshBadges).catch(() => {});
+      } else {
+        toast(t("new_message"));
+        refreshBadges();
+        refreshConvs();
+      }
+    });
+    return () => { unsub(); unsubGroups(); };
   }
 
   // ---------------------------------------------------------------- cerca de amigos

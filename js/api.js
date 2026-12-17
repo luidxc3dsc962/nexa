@@ -442,8 +442,9 @@
       async conversations() {
         const me = uid();
         const rows = ok(await sb.from("messages").select("*")
+          .is("conversation_id", null)
           .or(`sender_id.eq.${me},receiver_id.eq.${me}`).order("created_at", { ascending: false }).limit(300));
-        return buildConversations(rows, me, async (ids) => ok(await sb.from("profiles").select(PROFILE).in("id", ids)));
+        return buildConversations(rows, me, async (ids) => ids.length ? ok(await sb.from("profiles").select(PROFILE).in("id", ids)) : []);
       },
       async messages(otherId) {
         const me = uid();
@@ -460,6 +461,119 @@
         ok(await sb.from("messages").update({ read_at: new Date().toISOString() })
           .eq("receiver_id", uid()).eq("sender_id", otherId).is("read_at", null));
       },
+      // ----- grupos -----
+      async groupConversations() {
+        const me = uid();
+        const mem = ok(await sb.from("conversation_members")
+          .select("conversation_id,role,last_read_at,conversation:conversations!conversation_members_conversation_id_fkey(id,title,created_by,created_at)")
+          .eq("user_id", me));
+        const list = mem.filter((m) => m.conversation);
+        if (!list.length) return [];
+        const ids = list.map((m) => m.conversation_id);
+        const [msgs, members] = await Promise.all([
+          ok(await sb.from("messages").select("id,conversation_id,sender_id,body,created_at")
+            .in("conversation_id", ids).order("created_at", { ascending: false }).limit(500)),
+          ok(await sb.from("conversation_members").select("conversation_id,user_id").in("conversation_id", ids)),
+        ]);
+        const at = (v) => (v ? new Date(v).getTime() : 0);
+        const people = new Map();
+        for (const m of members) people.set(m.conversation_id, (people.get(m.conversation_id) || 0) + 1);
+        return list.map((m) => {
+          const rows = msgs.filter((x) => x.conversation_id === m.conversation_id);
+          return {
+            id: m.conversation_id,
+            title: m.conversation.title,
+            created_by: m.conversation.created_by,
+            role: m.role,
+            last: rows[0] || null,
+            unread: rows.filter((x) => x.sender_id !== me && at(x.created_at) > at(m.last_read_at)).length,
+            members: people.get(m.conversation_id) || 1,
+            at: rows[0] ? rows[0].created_at : m.conversation.created_at,
+          };
+        }).sort((a, b) => at(b.at) - at(a.at));
+      },
+      async group(id) {
+        const res = await sb.from("conversations").select("id,title,created_by,created_at").eq("id", id).maybeSingle();
+        if (res.error) throw new Error(translate(res.error.message));
+        if (!res.data) return null;
+        const rows = ok(await sb.from("conversation_members")
+          .select("user_id,role,last_read_at,profile:profiles!conversation_members_user_id_fkey(id,username,full_name,avatar_url)")
+          .eq("conversation_id", id));
+        const mine = rows.find((r) => r.user_id === uid());
+        if (!mine) return null;
+        const members = rows.filter((r) => r.profile)
+          .map((r) => ({ ...r.profile, role: r.role }))
+          .sort((a, b) => (a.role === "owner" ? -1 : 0) - (b.role === "owner" ? -1 : 0));
+        return { ...res.data, members, myRole: mine.role };
+      },
+      async groupMessages(id) {
+        return ok(await sb.from("messages")
+          .select("id,body,created_at,sender_id,conversation_id,sender:profiles!messages_sender_id_fkey(id,username,avatar_url)")
+          .eq("conversation_id", id).order("created_at").limit(500));
+      },
+      async sendGroupMessage(id, body) {
+        body = String(body || "").trim().slice(0, 2000);
+        if (!body) throw new Error(T("e_write_message"));
+        return ok(await sb.from("messages").insert({ sender_id: uid(), conversation_id: id, body })
+          .select("id,body,created_at,sender_id,conversation_id").single());
+      },
+      async markGroupRead(id) {
+        ok(await sb.from("conversation_members").update({ last_read_at: new Date().toISOString() })
+          .eq("conversation_id", id).eq("user_id", uid()));
+      },
+      async createGroup(title, memberIds) {
+        title = String(title || "").trim().slice(0, 80);
+        if (!title) throw new Error(T("e_group_title"));
+        const ids = [...new Set((memberIds || []).filter((x) => x && x !== uid()))];
+        if (!ids.length) throw new Error(T("e_group_members"));
+        const conv = ok(await sb.from("conversations").insert({ title, created_by: uid() })
+          .select("id,title,created_by,created_at").single());
+        try {
+          ok(await sb.from("conversation_members")
+            .insert(ids.map((u) => ({ conversation_id: conv.id, user_id: u }))));
+        } catch (e) {
+          // Si no se pueden añadir los miembros, no dejamos un grupo vacío suelto.
+          await sb.from("conversations").delete().eq("id", conv.id);
+          throw e;
+        }
+        return conv;
+      },
+      async addGroupMembers(id, memberIds) {
+        const ids = [...new Set((memberIds || []).filter(Boolean))];
+        if (!ids.length) return [];
+        return ok(await sb.from("conversation_members")
+          .insert(ids.map((u) => ({ conversation_id: id, user_id: u }))));
+      },
+      async removeGroupMember(id, userId) {
+        ok(await sb.from("conversation_members").delete()
+          .eq("conversation_id", id).eq("user_id", userId));
+      },
+      async leaveGroup(id) {
+        ok(await sb.from("conversation_members").delete()
+          .eq("conversation_id", id).eq("user_id", uid()));
+      },
+      async renameGroup(id, title) {
+        title = String(title || "").trim().slice(0, 80);
+        if (!title) throw new Error(T("e_group_title"));
+        return ok(await sb.from("conversations").update({ title }).eq("id", id)
+          .select("id,title,created_by,created_at").single());
+      },
+      async deleteGroup(id) {
+        ok(await sb.from("conversations").delete().eq("id", id));
+      },
+      subscribeGroups(ids, cb) {
+        const list = [...new Set(ids || [])].slice(0, 40);
+        if (!list.length) return () => {};
+        let ch = sb.channel("grp-" + uid());
+        for (const id of list) {
+          ch = ch.on("postgres_changes",
+            { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${id}` },
+            (payload) => cb(payload.new));
+        }
+        ch.subscribe();
+        return () => sb.removeChannel(ch);
+      },
+
       subscribeMessages(cb) {
         const ch = sb.channel("dm-" + uid())
           .on("postgres_changes",
@@ -480,11 +594,12 @@
       },
       async unreadCounts() {
         const me = uid();
-        const [notifications, messages] = await Promise.all([
+        const [notifications, messages, groups] = await Promise.all([
           count("notifications", (b) => b.eq("user_id", me).eq("read", false)),
           count("messages", (b) => b.eq("receiver_id", me).is("read_at", null)),
+          sb.rpc("group_unread_count").then((r) => (r.error ? 0 : Number(r.data) || 0)).catch(() => 0),
         ]);
-        return { notifications, messages };
+        return { notifications, messages: messages + groups };
       },
     };
   }
@@ -615,6 +730,7 @@
     if (me && !s.users.some((u) => u.id === me)) { me = null; localStorage.removeItem(SESSION_KEY); }
 
     const listeners = new Set();
+    const groupListeners = new Set();
     const now = () => new Date().toISOString();
     const uid = () => { if (!me) throw new Error(T("e_login_first")); return me; };
     const findUser = (id) => s.users.find((u) => u.id === id);
@@ -638,7 +754,7 @@
     const followingIds = (id = uid()) => s.follows.filter((f) => f.follower_id === id).map((f) => f.following_id);
 
     // Estado nuevo para historias con audiencia (compatible con datos previos).
-    for (const k of ["closeFriends", "storyViews", "storyReactions", "storyAudience", "highlights", "highlightItems"]) {
+    for (const k of ["closeFriends", "storyViews", "storyReactions", "storyAudience", "highlights", "highlightItems", "conversations", "conversationMembers"]) {
       if (!Array.isArray(s[k])) s[k] = [];
     }
     const canSeeStory = (st) => {
@@ -657,6 +773,13 @@
       if (to === me) return;
       s.notifications.push({ id: uuid(), user_id: to, actor_id: me, type, post_id, created_at: now(), read: false });
     };
+
+    // Grupos (chats de más de dos personas).
+    const groupById = (id) => s.conversations.find((c) => c.id === id) || null;
+    const groupMembers = (id) => s.conversationMembers.filter((x) => x.conversation_id === id);
+    const groupMsgs = (id) => s.messages.filter((x) => x.conversation_id === id).sort(byOld);
+    const isMember = (id, who = uid()) => s.conversationMembers.some((x) => x.conversation_id === id && x.user_id === who);
+    const emitGroup = (msg) => groupListeners.forEach((cb) => { try { cb(msg); } catch (e) { console.error(e); } });
 
     function autoReply(from, to) {
       setTimeout(async () => {
@@ -931,7 +1054,7 @@
 
       async conversations() {
         const m = uid();
-        const rows = s.messages.filter((x) => x.sender_id === m || x.receiver_id === m).sort(byNew);
+        const rows = s.messages.filter((x) => !x.conversation_id && (x.sender_id === m || x.receiver_id === m)).sort(byNew);
         return buildConversations(rows, m, async (ids) => ids.map(findUser).filter(Boolean).map(pub));
       },
       async messages(otherId) {
@@ -956,6 +1079,102 @@
         }
         if (changed) await save();
       },
+      // ----- grupos -----
+      async groupConversations() {
+        const m = uid();
+        const at = (v) => (v ? new Date(v).getTime() : 0);
+        return s.conversationMembers.filter((x) => x.user_id === m).map((mem) => {
+          const c = groupById(mem.conversation_id);
+          if (!c) return null;
+          const rows = groupMsgs(c.id);
+          const last = rows.length ? rows[rows.length - 1] : null;
+          return {
+            id: c.id, title: c.title, created_by: c.created_by, role: mem.role, last,
+            unread: rows.filter((x) => x.sender_id !== m && at(x.created_at) > at(mem.last_read_at)).length,
+            members: groupMembers(c.id).length,
+            at: last ? last.created_at : c.created_at,
+          };
+        }).filter(Boolean).sort((a, b) => at(b.at) - at(a.at));
+      },
+      async group(id) {
+        const c = groupById(id);
+        if (!c || !isMember(id)) return null;
+        const mine = groupMembers(id).find((x) => x.user_id === uid());
+        const members = groupMembers(id).map((x) => {
+          const u = findUser(x.user_id);
+          return u ? { id: u.id, username: u.username, full_name: u.full_name || "", avatar_url: u.avatar_url || "", role: x.role } : null;
+        }).filter(Boolean).sort((a, b) => (a.role === "owner" ? -1 : 0) - (b.role === "owner" ? -1 : 0));
+        return { ...c, members, myRole: mine ? mine.role : null };
+      },
+      async groupMessages(id) {
+        return groupMsgs(id).map((x) => ({ ...x, sender: author(x.sender_id) }));
+      },
+      async sendGroupMessage(id, body) {
+        body = String(body || "").trim().slice(0, 2000);
+        if (!body) throw new Error(T("e_write_message"));
+        if (!isMember(id)) throw new Error(T("e_not_member"));
+        const msg = { id: uuid(), sender_id: uid(), receiver_id: null, conversation_id: id, body, created_at: now(), read_at: null };
+        s.messages.push(msg);
+        await save();
+        emitGroup(msg);
+        return { ...msg, sender: author(msg.sender_id) };
+      },
+      async markGroupRead(id) {
+        const mem = s.conversationMembers.find((x) => x.conversation_id === id && x.user_id === uid());
+        if (!mem) return;
+        mem.last_read_at = now();
+        await save();
+      },
+      async createGroup(title, memberIds) {
+        title = String(title || "").trim().slice(0, 80);
+        if (!title) throw new Error(T("e_group_title"));
+        const ids = [...new Set((memberIds || []).filter((x) => x && x !== uid()))];
+        if (!ids.length) throw new Error(T("e_group_members"));
+        const c = { id: uuid(), kind: "group", title, created_by: uid(), created_at: now() };
+        s.conversations.push(c);
+        s.conversationMembers.push({ conversation_id: c.id, user_id: uid(), role: "owner", joined_at: now(), last_read_at: now() });
+        for (const u of ids) s.conversationMembers.push({ conversation_id: c.id, user_id: u, role: "member", joined_at: now(), last_read_at: now() });
+        await save();
+        return c;
+      },
+      async addGroupMembers(id, memberIds) {
+        const ids = [...new Set((memberIds || []).filter(Boolean))];
+        for (const u of ids) {
+          if (isMember(id, u)) continue;
+          s.conversationMembers.push({ conversation_id: id, user_id: u, role: "member", joined_at: now(), last_read_at: now() });
+        }
+        await save();
+        return [];
+      },
+      async removeGroupMember(id, userId) {
+        s.conversationMembers = s.conversationMembers.filter((x) => !(x.conversation_id === id && x.user_id === userId));
+        await save();
+      },
+      async leaveGroup(id) {
+        s.conversationMembers = s.conversationMembers.filter((x) => !(x.conversation_id === id && x.user_id === uid()));
+        await save();
+      },
+      async renameGroup(id, title) {
+        title = String(title || "").trim().slice(0, 80);
+        if (!title) throw new Error(T("e_group_title"));
+        const c = groupById(id);
+        if (!c) throw new Error(T("e_group_gone"));
+        c.title = title;
+        await save();
+        return c;
+      },
+      async deleteGroup(id) {
+        s.conversations = s.conversations.filter((c) => c.id !== id);
+        s.conversationMembers = s.conversationMembers.filter((x) => x.conversation_id !== id);
+        s.messages = s.messages.filter((x) => x.conversation_id !== id);
+        await save();
+      },
+      subscribeGroups(ids, cb) {
+        const list = new Set(ids || []);
+        const fn = (m) => { if (m.conversation_id && list.has(m.conversation_id)) cb(m); };
+        groupListeners.add(fn);
+        return () => groupListeners.delete(fn);
+      },
       subscribeMessages(cb) { listeners.add(cb); return () => listeners.delete(cb); },
 
       async notifications() {
@@ -968,9 +1187,13 @@
       },
       async unreadCounts() {
         const m = uid();
+        const at = (v) => (v ? new Date(v).getTime() : 0);
+        const groupUnread = s.conversationMembers.filter((x) => x.user_id === m).reduce((n, mem) =>
+          n + s.messages.filter((x) => x.conversation_id === mem.conversation_id && x.sender_id !== m
+            && at(x.created_at) > at(mem.last_read_at)).length, 0);
         return {
           notifications: s.notifications.filter((n) => n.user_id === m && !n.read).length,
-          messages: s.messages.filter((x) => x.receiver_id === m && !x.read_at).length,
+          messages: s.messages.filter((x) => x.receiver_id === m && !x.read_at).length + groupUnread,
         };
       },
     };

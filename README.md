@@ -41,6 +41,8 @@ Hay que aplicar los archivos de `supabase/migrations` en orden. Ninguno borra da
 7. [`2026121607_group_chats.sql`](supabase/migrations/2026121607_group_chats.sql) añade la base de los chats de grupo: tablas `conversations` y `conversation_members`, la columna `messages.conversation_id` (nulo en los mensajes directos, que no se tocan), el disparador que mete al creador como propietario y las políticas RLS de grupos y de mensajes de grupo.
 8. [`2026121608_conversations_read_returning.sql`](supabase/migrations/2026121608_conversations_read_returning.sql) deja que el creador lea siempre su grupo para que `insert ... returning` funcione al crearlo (el disparador de membresía es `AFTER INSERT`, así que la política no lo veía y el alta devolvía `42501`).
 9. [`2026121609_group_messages_members_only.sql`](supabase/migrations/2026121609_group_messages_members_only.sql) exige pertenencia vigente para leer mensajes de grupo. Antes quien salía o era expulsado seguía leyendo los mensajes que había escrito.
+10. [`2026121610_conversation_read_state.sql`](supabase/migrations/2026121610_conversation_read_state.sql) añade `conversation_members.last_read_at` para contar no leídos por grupo, con política para que cada persona actualice solo su propia fila y permiso de escritura solo sobre esa columna.
+11. [`2026121611_group_unread_count.sql`](supabase/migrations/2026121611_group_unread_count.sql) crea `group_unread_count()`, que devuelve cuántos mensajes de grupo sin leer tiene quien llama, sin exponer los datos de otros grupos.
 
 ```bash
 # con la CLI de Supabase, desde la raíz del repositorio
@@ -65,10 +67,15 @@ escribe y lee; quien no es miembro no ve el grupo, ni sus mensajes, ni puede
 escribir en él; al salir o ser expulsado se pierde el acceso, incluidos los
 mensajes propios.
 
-Falta la interfaz: lista de grupos junto a los mensajes directos, creación con
-selector de personas, vista de conversación con nombre del autor en cada mensaje,
-gestión de miembros, contador de no leídos por grupo y actualización en tiempo
-real (las tablas ya están en la publicación `supabase_realtime`).
+La interfaz ya está construida y probada con cuentas reales: en Mensajes convive
+la lista de mensajes directos con la de grupos, se crea un grupo con el selector de
+personas, cada mensaje muestra el nombre de quien lo escribió, el propietario abre
+el panel de miembros para añadir o quitar gente, y desde la cabecera puede renombrar
+o borrar el grupo; cualquier miembro puede salir. Los no leídos se cuentan por grupo
+(solo los mensajes posteriores a la última lectura y de otras personas, para no
+heredar el historial al entrar) y se suman al total del icono de Mensajes. Los
+mensajes y los cambios de grupo llegan en tiempo real, con la suscripción filtrada
+por conversación para no filtrar datos de otros grupos.
 
 ## Estado de la conexión
 
@@ -123,4 +130,4 @@ La clave `anon` es pública por diseño: la seguridad la garantizan las reglas R
 
 ## Estado
 
-Versión 0.5 — historias con editor, audiencias, Cerca de amigos, destacados y archivo, probadas con cuentas reales de Supabase, y catálogo de música con licencia ya cargado. Pendiente: chats de grupo, llamadas de voz y video, canales de difusión y centro de notificaciones unificado.
+Versión 0.6 — historias con editor, audiencias, Cerca de amigos, destacados y archivo, catálogo de música con licencia y chats de grupo con miembros, no leídos y tiempo real, probados con cuentas reales de Supabase. Pendiente: llamadas de voz y video, canales de difusión y centro de notificaciones unificado.
