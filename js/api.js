@@ -592,6 +592,37 @@
       async markNotificationsRead() {
         ok(await sb.from("notifications").update({ read: true }).eq("user_id", uid()).eq("read", false));
       },
+      async startDirectCall(calleeId) {
+        const call = { id: uuid(), caller_id: uid(), callee_id: calleeId, status: "ringing", created_at: now(), ended_at: null };
+        s.directCalls.push(call);
+        await save();
+        return call;
+      },
+      async directCall(id) { return s.directCalls.find((x) => x.id === id) || null; },
+      async acceptDirectCall(id) {
+        const call = s.directCalls.find((x) => x.id === id);
+        if (call) { call.status = "active"; await save(); }
+        return call || null;
+      },
+      async declineDirectCall(id) {
+        const call = s.directCalls.find((x) => x.id === id);
+        if (call) { call.status = "declined"; call.ended_at = now(); await save(); }
+      },
+      async endDirectCall(id) {
+        const call = s.directCalls.find((x) => x.id === id);
+        if (call) { call.status = "ended"; call.ended_at = now(); await save(); }
+      },
+      async sendDirectCallSignal(callId, kind, payload) {
+        const sig = { id: uuid(), call_id: callId, sender_id: uid(), kind, payload: payload || {}, created_at: now() };
+        s.directCallSignals.push(sig);
+        await save();
+        return sig;
+      },
+      async directCallSignals(callId) {
+        return s.directCallSignals.filter((x) => x.call_id === callId).sort(byOld);
+      },
+      subscribeDirectCallSignals() { return () => {}; },
+      subscribeIncomingCalls() { return () => {}; },
       async markMessageNotificationsRead(otherId) {
         await sb.from("notifications").update({ read: true })
           .eq("user_id", uid()).eq("read", false).eq("type", "message").eq("actor_id", otherId);
@@ -643,16 +674,30 @@
       },
       async channelPosts(id) {
         const res = await sb.from("broadcast_posts")
-          .select("id,channel_id,author_id,body,created_at,author:profiles!broadcast_posts_author_id_fkey(id,username,avatar_url)")
-          .eq("channel_id", id).order("created_at").limit(200);
+          .select("id,channel_id,author_id,body,created_at,publish_at,author:profiles!broadcast_posts_author_id_fkey(id,username,avatar_url)")
+          .eq("channel_id", id).order("publish_at").limit(200);
         if (res.error) throw new Error(translate(res.error.message));
         return res.data || [];
       },
-      async postToChannel(id, body) {
+      async postToChannel(id, body, publishAt) {
         body = String(body || "").trim().slice(0, 2000);
         if (!body) throw new Error(T("e_write_message"));
+        const row = { channel_id: id, author_id: uid(), body };
+        if (publishAt) {
+          const when = new Date(publishAt);
+          if (isNaN(when.getTime())) throw new Error(T("e_publish_at"));
+          row.publish_at = when.toISOString();
+        }
         return ok(await sb.from("broadcast_posts")
-          .insert({ channel_id: id, author_id: uid(), body }).select("id,channel_id,author_id,body,created_at").single());
+          .insert(row).select("id,channel_id,author_id,body,created_at,publish_at").single());
+      },
+      async deleteChannelPost(id) {
+        ok(await sb.from("broadcast_posts").delete().eq("id", id));
+      },
+      async publishDueChannelPosts() {
+        const res = await sb.rpc("publish_due_channel_posts");
+        if (res.error) return 0;
+        return Number(res.data) || 0;
       },
       subscribeChannelPosts(channelId, cb) {
         const ch = sb.channel("chan-" + channelId)
@@ -665,6 +710,58 @@
       async markChannelNotificationsRead(id) {
         await sb.from("notifications").update({ read: true })
           .eq("user_id", uid()).eq("read", false).eq("channel_id", id);
+      },
+      async startDirectCall(calleeId) {
+        return ok(await sb.from("direct_calls")
+          .insert({ caller_id: uid(), callee_id: calleeId })
+          .select("id,caller_id,callee_id,status,created_at").single());
+      },
+      async directCall(id) {
+        const res = await sb.from("direct_calls")
+          .select("id,caller_id,callee_id,status,created_at,ended_at").eq("id", id).maybeSingle();
+        if (res.error) throw new Error(translate(res.error.message));
+        return res.data;
+      },
+      async acceptDirectCall(id) {
+        return ok(await sb.from("direct_calls").update({ status: "active" })
+          .eq("id", id).select("id,caller_id,callee_id,status,created_at").single());
+      },
+      async declineDirectCall(id) {
+        const res = await sb.from("direct_calls")
+          .update({ status: "declined", ended_at: new Date().toISOString() }).eq("id", id);
+        if (res.error) throw new Error(translate(res.error.message));
+      },
+      async endDirectCall(id) {
+        await sb.from("direct_calls")
+          .update({ status: "ended", ended_at: new Date().toISOString() }).eq("id", id);
+      },
+      async sendDirectCallSignal(callId, kind, payload) {
+        return ok(await sb.from("direct_call_signals")
+          .insert({ call_id: callId, sender_id: uid(), kind, payload: payload || {} })
+          .select("id,call_id,sender_id,kind,payload,created_at").single());
+      },
+      async directCallSignals(callId) {
+        const res = await sb.from("direct_call_signals")
+          .select("id,call_id,sender_id,kind,payload,created_at")
+          .eq("call_id", callId).order("created_at");
+        if (res.error) throw new Error(translate(res.error.message));
+        return res.data || [];
+      },
+      subscribeDirectCallSignals(callId, cb) {
+        const ch = sb.channel("dcs-" + callId)
+          .on("postgres_changes",
+            { event: "INSERT", schema: "public", table: "direct_call_signals", filter: `call_id=eq.${callId}` },
+            (payload) => cb(payload.new))
+          .subscribe();
+        return () => sb.removeChannel(ch);
+      },
+      subscribeIncomingCalls(cb) {
+        const ch = sb.channel("dci-" + uid())
+          .on("postgres_changes",
+            { event: "INSERT", schema: "public", table: "direct_calls", filter: `callee_id=eq.${uid()}` },
+            (payload) => cb(payload.new))
+          .subscribe();
+        return () => sb.removeChannel(ch);
       },
       subscribeNotifications(cb) {
         const ch = sb.channel("ntf-" + uid())
@@ -871,7 +968,7 @@
     const followingIds = (id = uid()) => s.follows.filter((f) => f.follower_id === id).map((f) => f.following_id);
 
     // Estado nuevo para historias con audiencia (compatible con datos previos).
-    for (const k of ["closeFriends", "storyViews", "storyReactions", "storyAudience", "highlights", "highlightItems", "conversations", "conversationMembers", "calls", "callSignals", "channels", "channelSubscribers", "channelPosts"]) {
+    for (const k of ["closeFriends", "storyViews", "storyReactions", "storyAudience", "highlights", "highlightItems", "conversations", "conversationMembers", "calls", "callSignals", "channels", "channelSubscribers", "channelPosts", "directCalls", "directCallSignals"]) {
       if (!Array.isArray(s[k])) s[k] = [];
     }
     const canSeeStory = (st) => {
@@ -1352,21 +1449,55 @@
       async channelPosts(id) {
         const c = s.channels.find((x) => x.id === id);
         if (!c) return [];
-        const canRead = c.owner_id === uid() || s.channelSubscribers.some((x) => x.channel_id === id && x.user_id === uid());
-        if (!canRead) return [];
-        return s.channelPosts.filter((x) => x.channel_id === id).sort(byOld).map((x) => ({ ...x, author: author(x.author_id) }));
+        const owner = c.owner_id === uid();
+        const subscribed = s.channelSubscribers.some((x) => x.channel_id === id && x.user_id === uid());
+        if (!owner && !subscribed) return [];
+        return s.channelPosts
+          .filter((x) => x.channel_id === id && (owner || (x.publish_at || x.created_at) <= now()))
+          .sort((a, b) => String(a.publish_at || a.created_at).localeCompare(String(b.publish_at || b.created_at)))
+          .map((x) => ({ ...x, author: author(x.author_id) }));
       },
-      async postToChannel(id, body) {
+      async postToChannel(id, body, publishAt) {
         body = String(body || "").trim().slice(0, 2000);
         if (!body) throw new Error(T("e_write_message"));
         const c = s.channels.find((x) => x.id === id);
         if (!c) throw new Error(T("channel_missing"));
         if (c.owner_id !== uid()) throw new Error(T("e_channel_owner"));
-        const post = { id: uuid(), channel_id: id, author_id: uid(), body, created_at: now() };
+        let when = now();
+        if (publishAt) {
+          const d = new Date(publishAt);
+          if (isNaN(d.getTime())) throw new Error(T("e_publish_at"));
+          when = d.toISOString();
+        }
+        const post = { id: uuid(), channel_id: id, author_id: uid(), body, created_at: now(), publish_at: when };
         s.channelPosts.push(post);
-        for (const sub of s.channelSubscribers.filter((x) => x.channel_id === id)) notify(sub.user_id, "channel_post", null, null, id);
+        if (when <= now()) {
+          for (const sub of s.channelSubscribers.filter((x) => x.channel_id === id)) notify(sub.user_id, "channel_post", null, null, id);
+        }
         await save();
         return post;
+      },
+      async deleteChannelPost(id) {
+        const post = s.channelPosts.find((x) => x.id === id);
+        if (!post) return;
+        const c = s.channels.find((x) => x.id === post.channel_id);
+        if (!c || c.owner_id !== uid()) throw new Error(T("e_channel_owner"));
+        s.channelPosts = s.channelPosts.filter((x) => x.id !== id);
+        await save();
+      },
+      async publishDueChannelPosts() {
+        let n = 0;
+        for (const post of s.channelPosts) {
+          if (post.notified) continue;
+          if ((post.publish_at || post.created_at) > now()) continue;
+          post.notified = true;
+          for (const sub of s.channelSubscribers.filter((x) => x.channel_id === post.channel_id)) {
+            notify(sub.user_id, "channel_post", null, null, post.channel_id);
+          }
+          n++;
+        }
+        if (n) await save();
+        return n;
       },
       subscribeChannelPosts() { return () => {}; },
       async markChannelNotificationsRead(id) {

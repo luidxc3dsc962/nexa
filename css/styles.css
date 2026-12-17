@@ -716,3 +716,21 @@ button.user-row { width: 100%; border: 0; background: none; color: inherit; text
 .notif-compose { display: flex; gap: 8px; padding: 0 10px 10px 54px; }
 .notif-compose input { flex: 1; min-width: 0; background: #10141f; border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; color: var(--text); font-size: 13px; }
 .notif-compose input:focus { outline: none; border-color: var(--accent); }
+
+/* ---------- llamadas directas ---------- */
+.incoming-call { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 16px; background: #141a29; border: 1px solid var(--line); box-shadow: 0 18px 40px rgba(0, 0, 0, .45); max-width: calc(100vw - 32px); }
+.incoming-info { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.incoming-info strong { display: block; font-size: 14px; }
+.incoming-info .muted.small { display: block; }
+.incoming-actions { display: flex; gap: 8px; flex: none; }
+@media (max-width: 520px) {
+  .incoming-call { left: 12px; right: 12px; bottom: 12px; flex-wrap: wrap; }
+  .incoming-actions { width: 100%; }
+  .incoming-actions .btn { flex: 1; justify-content: center; }
+}
+
+/* ---------- publicaciones programadas ---------- */
+.channel-page .chat-form { flex-wrap: wrap; }
+.schedule-input { flex: none; width: auto; max-width: 100%; font-size: 12px; color: var(--muted); padding: 8px 10px; background: #10141f; border: 1px solid var(--line); border-radius: 10px; }
+.schedule-input:focus { outline: none; border-color: var(--accent); color: var(--text); }
+.chan-post .icon-btn.push { margin-left: auto; }

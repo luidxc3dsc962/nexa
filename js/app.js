@@ -153,6 +153,10 @@
       : `<span class="dot-live"></span><span>${t("mode_live")}</span>`);
     $("#langSlot").innerHTML = langPicker();
     bindLangPicker($("#langSlot"), () => { renderShell(); route(); });
+    // Llamadas directas entrantes: se atienden desde cualquier pantalla.
+    if (window.NexaDirectCall && !window.__nexaDirectListen) {
+      window.NexaDirectCall.listen({ api, me, t, toast, onEnd: refreshBadges });
+    }
     // Avisos en vivo: el icono de Notificaciones se actualiza solo.
     if (!notifUnsub) {
       notifUnsub = api.subscribeNotifications(() => {
@@ -260,6 +264,9 @@
 
   async function logout() {
     if (cleanup) { try { cleanup(); } catch (e) { /* nada */ } cleanup = null; }
+    if (window.__nexaCall) { try { window.__nexaCall.close(); } catch (e) { /* ya cerrada */ } }
+    if (window.__nexaDirect) { try { window.__nexaDirect.close(); } catch (e) { /* ya cerrada */ } }
+    if (window.__nexaDirectListen) { try { window.__nexaDirectListen.close(); } catch (e) { /* ya cerrado */ } }
     clearInterval(badgeTimer);
     await api.signOut();
     me = null;
@@ -1563,6 +1570,7 @@
 
   async function viewChannels(tk, channelId) {
     if (channelId) return viewChannel(tk, channelId);
+    await api.publishDueChannelPosts().catch(() => {});
     const list = await api.channels();
     const row = (c) => `
       <div class="chan-row">
@@ -1631,15 +1639,21 @@
   async function viewChannel(tk, id) {
     const c = await api.channel(id);
     if (!c) { paint(tk, emptyState(t("channel_missing")), "narrow"); return; }
+    await api.publishDueChannelPosts().catch(() => {});
     const posts = await api.channelPosts(id).catch(() => []);
     const canRead = c.isOwner || c.subscribed;
     api.markChannelNotificationsRead(id).catch(() => {});
     const authorOf = (p) => p.author || c.owner;
+    const isScheduled = (p) => Boolean(p.publish_at) && new Date(p.publish_at).getTime() > Date.now();
     const postHtml = (p) => {
       const u = authorOf(p);
+      const when = isScheduled(p)
+        ? `${t("channel_scheduled")} · ${new Date(p.publish_at).toLocaleString()}`
+        : timeAgo(p.created_at);
       return `<article class="chan-post" data-pid="${esc(p.id)}">
         <header class="row"><a class="user-chip" href="#/u/${encodeURIComponent(u.username)}">${avatar(u, "sm")}<strong>${esc(u.username)}</strong></a>
-          <span class="muted small">· ${timeAgo(p.created_at)}</span></header>
+          <span class="muted small">· ${esc(when)}</span>
+          ${c.isOwner && isScheduled(p) ? `<button class="icon-btn push" type="button" data-del-post="${esc(p.id)}" aria-label="${t("cancel_scheduled")}" title="${t("cancel_scheduled")}">${icon("trash")}</button>` : ""}</header>
         <p>${esc(p.body)}</p></article>`;
     };
     const page = paint(tk, `
@@ -1658,7 +1672,7 @@
         <div id="chanPosts" class="chan-feed">
           ${posts.length ? posts.map(postHtml).join("") : emptyState(t("channel_no_posts"), canRead ? t("channel_no_posts_text") : t("channel_join_to_read"))}
         </div>
-        ${c.isOwner ? `<form class="chat-form" id="chanForm"><input name="body" maxlength="2000" placeholder="${t("channel_write_ph")}" autocomplete="off" aria-label="${t("publish")}"><button class="btn primary small" type="submit">${t("publish")}</button></form>` : ""}
+        ${c.isOwner ? `<form class="chat-form" id="chanForm"><input name="body" maxlength="2000" placeholder="${t("channel_write_ph")}" autocomplete="off" aria-label="${t("publish")}"><input class="input schedule-input" type="datetime-local" name="publish" aria-label="${t("schedule_post")}" title="${t("schedule_post")}"><button class="btn primary small" type="submit">${t("publish")}</button></form>` : ""}
       </section>`, "narrow");
     if (!page) return;
 
@@ -1679,14 +1693,27 @@
       const input = form.elements.body;
       const body = input.value.trim();
       if (!body) return;
-      input.value = "";
+      const when = form.elements.publish ? form.elements.publish.value : "";
       try {
-        const p = await api.postToChannel(id, body);
+        const p = await api.postToChannel(id, body, when ? new Date(when).toISOString() : null);
         $("#chanPosts .empty", page)?.remove();
         feed.insertAdjacentHTML("beforeend", postHtml({ ...p, author: me }));
-        toast(t("channel_published"));
-      } catch (ex) { input.value = body; toast(ex.message, "error"); }
+        input.value = "";
+        if (form.elements.publish) form.elements.publish.value = "";
+        toast(t(p.publish_at && new Date(p.publish_at).getTime() > Date.now() ? "channel_scheduled_ok" : "channel_published"));
+      } catch (ex) { toast(ex.message, "error"); }
     };
+
+    page.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-del-post]");
+      if (!btn || !page.contains(btn)) return;
+      btn.disabled = true;
+      try {
+        await api.deleteChannelPost(btn.dataset.delPost);
+        page.querySelector(`[data-pid="${CSS.escape(btn.dataset.delPost)}"]`)?.remove();
+        toast(t("cancel_scheduled"));
+      } catch (ex) { btn.disabled = false; toast(ex.message, "error"); }
+    });
 
     const unsubPosts = api.subscribeChannelPosts(id, (p) => {
       if (!feed || feed.querySelector(`[data-pid="${CSS.escape(p.id)}"]`)) return;
@@ -1702,11 +1729,11 @@
       follow: t("n_follow"), like: t("n_like"), comment: t("n_comment"),
       message: t("n_message"), group_message: t("n_group_message"),
       group_added: t("n_group_added"), group_call: t("n_group_call"),
-      channel_post: t("n_channel_post"),
+      channel_post: t("n_channel_post"), direct_call: t("n_direct_call"),
     };
     const isGroup = (n) => n.type === "group_message" || n.type === "group_added" || n.type === "group_call";
     const hrefOf = (n) => {
-      if (n.type === "message") return `#/messages/${encodeURIComponent(n.actor.id)}`;
+      if (n.type === "message" || n.type === "direct_call") return `#/messages/${encodeURIComponent(n.actor.id)}`;
       if (isGroup(n) && n.conversation_id) return `#/messages/g/${encodeURIComponent(n.conversation_id)}`;
       if (n.type === "channel_post" && n.channel_id) return `#/channels/${encodeURIComponent(n.channel_id)}`;
       if (n.post_id) return `#/p/${esc(n.post_id)}`;
@@ -1869,6 +1896,9 @@
             <header class="chat-head">
               <a class="icon-btn back" href="#/messages" aria-label="${t("back")}">${icon("back")}</a>
               <a class="user-chip" href="#/u/${encodeURIComponent(other.username)}">${avatar(other, "sm")}<strong>${esc(other.username)}</strong></a>
+              <div class="chat-head-actions">
+                <button type="button" class="icon-btn" data-dcall aria-label="${t("call_user")}" title="${t("call_user")}">${icon("phone")}</button>
+              </div>
             </header>
             <div class="chat-log" id="chatLog">${msgs.length ? msgs.map(msgHtml).join("") : `<p class="muted center pad" id="noMsgs">${esc(t("first_message", { u: other.username }))}</p>`}</div>
             <form class="chat-form" id="chatForm"><input name="body" maxlength="2000" placeholder="${t("write_message_ph")}" autocomplete="off" aria-label="${t("message")}"><button class="btn primary small" type="submit">${t("send")}</button></form>`
@@ -2081,6 +2111,14 @@
       $("[data-gcall]", page).onclick = () => {
         NexaCall.start({ api, me, group, t, toast, onEnd: refreshBadges });
       };
+    }
+    const dcall = $("[data-dcall]", page);
+    if (dcall && other) {
+      dcall.onclick = () => {
+        NexaDirectCall.start({ api, me, peer: other, t, toast, onEnd: refreshBadges });
+      };
+    }
+    if (group) {
       $("[data-gleave]", page).onclick = async () => {
         if (!confirm(t("confirm_leave_group"))) return;
         try { await api.leaveGroup(group.id); toast(t("left_group")); go("#/messages"); }

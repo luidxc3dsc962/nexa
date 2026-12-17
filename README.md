@@ -45,6 +45,9 @@ Hay que aplicar los archivos de `supabase/migrations` en orden. Ninguno borra da
 11. [`2026121611_group_unread_count.sql`](supabase/migrations/2026121611_group_unread_count.sql) crea `group_unread_count()`, que devuelve cuántos mensajes de grupo sin leer tiene quien llama, sin exponer los datos de otros grupos.
 12. [`2026121612_notifications_center_calls.sql`](supabase/migrations/2026121612_notifications_center_calls.sql) amplía `notifications` con los avisos de mensaje directo, mensaje de grupo, alta en un grupo y llamada de grupo, y crea `group_calls` y `group_call_signals` para señalizar las llamadas. Solo los miembros del grupo pueden leer y escribir sus señales.
 13. [`2026121613_broadcast_channels.sql`](supabase/migrations/2026121613_broadcast_channels.sql) crea los canales de difusión: `broadcast_channels` (nombre, descripción y propietario), `broadcast_subscribers` y `broadcast_posts`. Solo el propietario publica; solo sus suscriptores leen las publicaciones, y el aviso `channel_post` llega a los suscriptores.
+14. [`2026121614_channel_scheduled_posts.sql`](supabase/migrations/2026121614_channel_scheduled_posts.sql) añade `publish_at` y `notified_at` a `broadcast_posts` para programar publicaciones. La política de lectura deja ver la publicación solo cuando llega su hora (el propietario la ve siempre) y `process_channel_post()` / `publish_due_channel_posts()` crean el aviso y el correo justo cuando toca, sin depender de un cron.
+15. [`2026121615_channel_email_outbox.sql`](supabase/migrations/2026121615_channel_email_outbox.sql) crea la cola `channel_email_outbox`: una fila por suscriptor y publicación, privada para el cliente (solo `service_role`), y hace que `process_channel_post()` la llene al publicar.
+16. [`2026121616_direct_calls.sql`](supabase/migrations/2026121616_direct_calls.sql) añade las llamadas directas uno a uno: `direct_calls` (quien llama, quien recibe, estado y fin) y `direct_call_signals` para la señalización. Solo los dos participantes leen y escriben, y el aviso `direct_call` llega a quien recibe.
 
 ```bash
 # con la CLI de Supabase, desde la raíz del repositorio
@@ -98,6 +101,33 @@ las publicaciones por la API tampoco las devuelve. Tampoco puede publicar: el al
 exige `is_channel_owner`, y la base rechaza el intento aunque se llame a la API
 directamente. Abrir un canal marca como leídos sus avisos y las publicaciones nuevas
 llegan en tiempo real a los suscriptores.
+
+El administrador puede programar una publicación: el campo de fecha de la barra de
+escritura guarda la hora y la publicación queda oculta para los suscriptores hasta
+ese momento (`publish_at`), con una etiqueta «Programada» y un botón para cancelarla.
+La base aplica la espera en la política de lectura, así que pedir las publicaciones
+por la API tampoco adelanta nada; el aviso y el correo se crean justo al llegar la
+hora.
+
+Cada publicación avisa a los suscriptores también por correo. Al publicarse (o al
+llegar su hora si estaba programada) se encola un correo por suscriptor en
+`channel_email_outbox`, una tabla privada que solo puede leer `service_role`. El envío
+lo hace la función [`supabase/functions/channel-email`](supabase/functions/channel-email/index.ts),
+que habla con Resend. Para que salgan los correos hay que definir el secreto
+`RESEND_API_KEY` en el proyecto (y, si quieres otro remitente, `CHANNEL_EMAIL_FROM`);
+sin ese secreto la función responde `503 email_provider_not_configured` y no se envía
+nada. La clave nunca vive en el frontend.
+
+## Llamadas directas
+
+Además de las llamadas de grupo, cada chat directo tiene su botón de llamada en la
+cabecera. Es una llamada uno a uno con WebRTC y la misma señalización por Supabase
+Realtime, en `direct_calls` y `direct_call_signals`, que solo pueden leer y escribir
+los dos participantes: nadie más ve la llamada ni sus señales. Quien recibe ve un
+aviso para aceptar o rechazar, y quien llama escucha el tono hasta que contestan; si
+nadie contesta en 45 segundos, la llamada se cierra sola. Al colgar se guarda el
+final y se avisa a la otra parte. La cámara y el micrófono se encienden solo al
+pulsar el botón, no se graba nada y las pistas se apagan al cerrar.
 
 ## Llamadas de grupo
 
@@ -157,10 +187,12 @@ La clave `anon` es pública por diseño: la seguridad la garantizan las reglas R
 ├── js/config.js        Claves de Supabase (vacías = modo demo)
 ├── js/api.js           Capa de datos: Supabase o modo demo
 ├── js/app.js           Interfaz, rutas y vistas
+├── js/direct-calls.js  Llamadas directas uno a uno (WebRTC y señalización)
+├── supabase/functions  Funciones Edge (envío de correo de los canales)
 ├── supabase/schema.sql Base de datos, seguridad y almacenamiento
 └── supabase/migrations Migraciones posteriores al esquema inicial
 ```
 
 ## Estado
 
-Versión 0.8 — historias con editor, audiencias, Cerca de amigos, destacados y archivo, catálogo de música con licencia, chats de grupo con miembros, no leídos y tiempo real, centro de notificaciones unificado con respuesta rápida, llamadas de grupo con WebRTC y canales de difusión con suscriptores y publicaciones solo para administradores.
+Versión 0.9 — historias con editor, audiencias, Cerca de amigos, destacados y archivo, catálogo de música con licencia, chats de grupo con miembros, no leídos y tiempo real, centro de notificaciones unificado con respuesta rápida, llamadas de grupo y llamadas directas uno a uno con WebRTC, canales de difusión con suscriptores, publicaciones solo para administradores, publicaciones programadas y aviso por correo a los suscriptores.

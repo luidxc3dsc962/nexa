@@ -99,6 +99,13 @@
       call_you: "Tú", call_media_error: "No pudimos acceder a tu cámara y micrófono.", call_media_hint: "Revisa los permisos del navegador y vuelve a intentarlo.",
       call_ended: "La llamada terminó", call_left: "Saliste de la llamada",
 
+      call_direct: "Llamada", call_direct_hint: "Llamada directa entre dos personas. Solo se encienden cámara y micrófono al llamar o al aceptar.",
+      call_calling: "Llamando…", call_connected: "En llamada", call_incoming: "te está llamando",
+      call_accept: "Aceptar", call_decline: "Rechazar", call_declined: "La llamada fue rechazada",
+      call_no_answer: "Sin respuesta", call_user: "Llamar a esta persona", n_direct_call: "te llamó",
+      schedule_post: "Programar (opcional)", e_publish_at: "La fecha de publicación no es válida.",
+      channel_scheduled: "Programada", channel_scheduled_ok: "Publicación programada", cancel_scheduled: "Cancelar programación",
+
       group_empty_text: "Escribe el primer mensaje del grupo.", no_groups: "Todavía no tienes grupos.",
       group_member_count: ({ n }) => `${n} ${Number(n) === 1 ? "miembro" : "miembros"}`,
       e_group_title: "Ponle un nombre al grupo.", e_group_members: "Elige al menos a otra persona.",
@@ -246,6 +253,13 @@
       call_you: "You", call_media_error: "We couldn't access your camera and microphone.", call_media_hint: "Check the browser permissions and try again.",
       call_ended: "The call ended", call_left: "You left the call",
 
+      call_direct: "Call", call_direct_hint: "One-to-one call. The camera and microphone only turn on when you call or accept.",
+      call_calling: "Calling…", call_connected: "On call", call_incoming: "is calling you",
+      call_accept: "Accept", call_decline: "Decline", call_declined: "The call was declined",
+      call_no_answer: "No answer", call_user: "Call this person", n_direct_call: "called you",
+      schedule_post: "Schedule (optional)", e_publish_at: "The publish date is not valid.",
+      channel_scheduled: "Scheduled", channel_scheduled_ok: "Post scheduled", cancel_scheduled: "Cancel schedule",
+
       group_empty_text: "Write the first message in the group.", no_groups: "No groups yet.",
       group_member_count: ({ n }) => `${n} ${Number(n) === 1 ? "member" : "members"}`,
       e_group_title: "Give the group a name.", e_group_members: "Pick at least one other person.",
@@ -392,6 +406,13 @@
       call_you: "Você", call_media_error: "Não conseguimos acessar sua câmera e microfone.", call_media_hint: "Verifique as permissões do navegador e tente de novo.",
       call_ended: "A chamada terminou", call_left: "Você saiu da chamada",
 
+      call_direct: "Chamada", call_direct_hint: "Chamada direta entre duas pessoas. A câmera e o microfone só ligam ao chamar ou ao aceitar.",
+      call_calling: "Chamando…", call_connected: "Em chamada", call_incoming: "está te chamando",
+      call_accept: "Aceitar", call_decline: "Recusar", call_declined: "A chamada foi recusada",
+      call_no_answer: "Sem resposta", call_user: "Ligar para esta pessoa", n_direct_call: "te ligou",
+      schedule_post: "Programar (opcional)", e_publish_at: "A data de publicação não é válida.",
+      channel_scheduled: "Programada", channel_scheduled_ok: "Publicação programada", cancel_scheduled: "Cancelar programação",
+
       group_empty_text: "Escreva a primeira mensagem do grupo.", no_groups: "Você ainda não tem grupos.",
       group_member_count: ({ n }) => `${n} ${Number(n) === 1 ? "membro" : "membros"}`,
       e_group_title: "Dê um nome ao grupo.", e_group_members: "Escolha pelo menos outra pessoa.",
@@ -537,6 +558,13 @@
       call_hangup: "Raccrocher", call_hint: "Les autres membres peuvent rejoindre depuis l'en-tête du groupe.",
       call_you: "Vous", call_media_error: "Impossible d'accéder à votre caméra et micro.", call_media_hint: "Vérifiez les autorisations du navigateur et réessayez.",
       call_ended: "L'appel est terminé", call_left: "Vous avez quitté l'appel",
+
+      call_direct: "Appel", call_direct_hint: "Appel direct entre deux personnes. La caméra et le micro ne s'allument qu'en appelant ou en acceptant.",
+      call_calling: "Appel en cours…", call_connected: "En appel", call_incoming: "vous appelle",
+      call_accept: "Accepter", call_decline: "Refuser", call_declined: "L'appel a été refusé",
+      call_no_answer: "Pas de réponse", call_user: "Appeler cette personne", n_direct_call: "vous a appelé",
+      schedule_post: "Programmer (facultatif)", e_publish_at: "La date de publication n'est pas valide.",
+      channel_scheduled: "Programmée", channel_scheduled_ok: "Publication programmée", cancel_scheduled: "Annuler la programmation",
 
       group_empty_text: "Écrivez le premier message du groupe.", no_groups: "Aucun groupe pour l'instant.",
       group_member_count: ({ n }) => `${n} ${Number(n) === 1 ? "membre" : "membres"}`,
