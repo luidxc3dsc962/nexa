@@ -521,6 +521,9 @@
   function parseMusicLink(raw) {
     const value = String(raw || "").trim();
     if (!value) return null;
+    // Las URIs spotify:track:ID no son URLs, así que se miran antes.
+    const uri = value.match(/^spotify:(track|album|playlist|episode|artist|show):([A-Za-z0-9]+)$/i);
+    if (uri) return musicLinkTrack("spotify", uri[1].toLowerCase(), uri[2]);
     let u;
     try {
       u = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
@@ -530,8 +533,6 @@
     if (host === "open.spotify.com") {
       const m = u.pathname.match(/\/(track|album|playlist|episode|artist|show)\/([A-Za-z0-9]+)/);
       if (m) return musicLinkTrack("spotify", m[1], m[2]);
-      const uri = value.match(/^spotify:(track|album|playlist|episode|artist|show):([A-Za-z0-9]+)$/);
-      if (uri) return musicLinkTrack("spotify", uri[1], uri[2]);
       return null;
     }
     if (host === "youtu.be") {
