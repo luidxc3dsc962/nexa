@@ -129,6 +129,14 @@ nadie contesta en 45 segundos, la llamada se cierra sola. Al colgar se guarda el
 final y se avisa a la otra parte. La cámara y el micrófono se encienden solo al
 pulsar el botón, no se graba nada y las pistas se apagan al cerrar.
 
+Las llamadas usan servidores ICE públicos de Google por defecto. Si la red de alguna
+de las dos personas es restrictiva (empresa, NAT simétrico, algunos datos móviles) la
+conexión de medios no se abre: en ese caso la llamada muestra a los 18 segundos que
+no se pudo conectar el audio y el vídeo, en vez de quedarse «preparando», y hace
+falta un servidor TURN. Se puede configurar en `js/config.js` con
+`ICE_SERVERS`, sin tocar el código. La señalización se relee cada pocos segundos
+hasta que la llamada conecta, así que una señal perdida no deja la llamada colgada.
+
 ## Llamadas de grupo
 
 Desde la cabecera de un grupo, el botón de llamada inicia una llamada de grupo o
