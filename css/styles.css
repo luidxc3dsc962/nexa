@@ -734,3 +734,52 @@ button.user-row { width: 100%; border: 0; background: none; color: inherit; text
 .schedule-input { flex: none; width: auto; max-width: 100%; font-size: 12px; color: var(--muted); padding: 8px 10px; background: #10141f; border: 1px solid var(--line); border-radius: 10px; }
 .schedule-input:focus { outline: none; border-color: var(--accent); color: var(--text); }
 .chan-post .icon-btn.push { margin-left: auto; }
+
+/* ------------------------------------------------ adjuntos del chat y música externa */
+.msg .msg-img,
+.msg .msg-media {
+  display: block; width: 100%; max-width: 260px; border-radius: 14px; background: #000;
+}
+.msg .msg-media { max-height: 260px; }
+.msg audio.msg-media { background: none; height: 40px; }
+.msg .msg-file {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 260px; padding: 10px 14px;
+  border-radius: 14px; background: #232a40; color: inherit; text-decoration: none;
+}
+.msg.out .msg-file { background: rgba(255,255,255,.16); color: #fff; }
+.msg .msg-file .ic { width: 18px; height: 18px; flex: none; }
+.msg .msg-file span {
+  padding: 0; background: none; border-radius: 0; font-size: 13px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.chat-form { position: relative; }
+.chat-form [data-attachfile] { display: none; }
+.chat-form [data-attach] { flex: none; }
+.chat-form .attach-chip {
+  position: absolute; left: 12px; right: 12px; bottom: calc(100% + 6px); display: flex; align-items: center;
+  gap: 8px; padding: 6px 8px 6px 12px; border-radius: 10px; background: #1b2236;
+  border: 1px solid var(--line); font-size: 12px;
+}
+.chat-form .attach-chip[hidden] { display: none; }
+.chat-form .attach-chip > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-form .attach-chip .ic { width: 16px; height: 16px; flex: none; }
+.chat-form .attach-chip .icon-btn { width: 24px; height: 24px; }
+
+.music-chip.ext { cursor: pointer; }
+.music-chip.ext:hover { background: rgba(20,24,40,.8); }
+.story-player {
+  position: absolute; left: 50%; bottom: 140px; transform: translateX(-50%); z-index: 4;
+  width: min(92%, 360px); border-radius: 12px; overflow: hidden; background: #000;
+  box-shadow: 0 10px 30px rgba(0,0,0,.45);
+}
+.story-player[hidden] { display: none; }
+.story-player iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; }
+.story-player.sp iframe { aspect-ratio: auto; height: 80px; }
+
+.music-link { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.music-link .input { flex: 1; min-width: 0; }
+.music-block-title {
+  margin: 0; padding: 10px 6px 4px; font-size: 11px; text-transform: uppercase;
+  letter-spacing: .08em; color: var(--muted);
+}

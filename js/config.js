@@ -14,9 +14,18 @@
 window.NEXA_CONFIG = {
   SUPABASE_URL: "https://mxudnluyvcegjbcyhyad.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_0BnyabTCcbtHeyurcM6j-g_V7H-86uW",
-  // Servidores ICE para las llamadas. Si se deja fuera, se usan servidores STUN
-  // públicos de Google, que bastan en la mayoría de las redes. Para redes
-  // restrictivas (empresa, datos móviles con NAT simétrico) hace falta un TURN:
+  // Servidores ICE para las llamadas. Si se deja fuera, la app pide
+  // credenciales temporales a la función Edge "turn-credentials", que habla con
+  // Cloudflare Realtime TURN. Para eso hay que definir allí los secretos
+  // TURN_KEY_ID y TURN_KEY_API_TOKEN (ver README). Sin TURN, se usa STUN y las
+  // llamadas entre redes restrictivas no conectan.
+  //
+  // También se puede fijar un TURN a mano aquí (tiene prioridad sobre la
+  // función), pero la clave quedaría visible en el navegador:
   // ICE_SERVERS: [{ urls: "stun:stun.l.google.com:19302" },
   //               { urls: "turn:tu-servidor:3478", username: "...", credential: "..." }],
+
+  // Nombres de las funciones Edge. Cámbialos solo si las renombras.
+  TURN_FUNCTION: "turn-credentials",
+  MUSIC_FUNCTION: "music-search",
 };

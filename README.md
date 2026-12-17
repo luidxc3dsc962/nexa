@@ -48,6 +48,7 @@ Hay que aplicar los archivos de `supabase/migrations` en orden. Ninguno borra da
 14. [`2026121614_channel_scheduled_posts.sql`](supabase/migrations/2026121614_channel_scheduled_posts.sql) añade `publish_at` y `notified_at` a `broadcast_posts` para programar publicaciones. La política de lectura deja ver la publicación solo cuando llega su hora (el propietario la ve siempre) y `process_channel_post()` / `publish_due_channel_posts()` crean el aviso y el correo justo cuando toca, sin depender de un cron.
 15. [`2026121615_channel_email_outbox.sql`](supabase/migrations/2026121615_channel_email_outbox.sql) crea la cola `channel_email_outbox`: una fila por suscriptor y publicación, privada para el cliente (solo `service_role`), y hace que `process_channel_post()` la llene al publicar.
 16. [`2026121616_direct_calls.sql`](supabase/migrations/2026121616_direct_calls.sql) añade las llamadas directas uno a uno: `direct_calls` (quien llama, quien recibe, estado y fin) y `direct_call_signals` para la señalización. Solo los dos participantes leen y escriben, y el aviso `direct_call` llega a quien recibe.
+17. [`2026121701_chat_attachments.sql`](supabase/migrations/2026121701_chat_attachments.sql) añade las columnas de adjunto a `messages` (`attachment_path`, `attachment_type`, `attachment_name`, `attachment_mime`, `attachment_bytes`), permite el cuerpo vacío solo cuando hay adjunto y crea el bucket privado `chat` con RLS: solo los dos participantes de un chat directo o los miembros del grupo pueden subir y firmar sus archivos.
 
 ```bash
 # con la CLI de Supabase, desde la raíz del repositorio
@@ -58,6 +59,45 @@ supabase db push
 También puedes pegar cada archivo en **SQL Editor** del panel de Supabase y pulsar **Run**.
 
 El catálogo de música (`music_catalog`) se llena desde un proveedor de música licenciada o con pistas propias. Las incluidas son de demostración: CC0 y dominio público, verificadas con la API de Wikimedia Commons. Para un catálogo grande conviene conectar un proveedor con API y credenciales del lado del servidor. La app no descarga audio de Spotify ni de Apple Music y no guarda claves de proveedor en el frontend.
+
+## Fotos, videos y archivos en el chat
+
+Los mensajes directos y de grupo aceptan una foto, un video, un audio o un archivo de hasta 25 MB. El archivo se sube al bucket privado `chat` y el mensaje guarda solo la ruta; la app pide enlaces firmados de una hora (`createSignedUrls`) para mostrarlo. Las rutas siguen dos convenciones que las políticas RLS comprueban:
+
+- `d/<uuid>_<uuid>/archivo`: chat directo entre esas dos cuentas.
+- `g/<conversation_id>/archivo`: chat del grupo, válido mientras se sea miembro.
+
+Nadie sin sesión puede leer esos archivos y el enlace caduca. Para que funcione hay que aplicar la migración 17, que crea el bucket `chat`.
+
+## Música de Spotify y YouTube en las historias
+
+Cada persona elige la música de su historia. Hay tres caminos:
+
+1. Catálogo propio (`music_catalog`), que suena con el reproductor de audio de la app.
+2. Enlace de Spotify o YouTube pegado a mano: no necesita claves. Se reconoce la URL y la historia muestra el reproductor oficial incrustado ([embeds de Spotify](https://developer.spotify.com/business/documentation/embeds/tutorials/creating-an-embed) y `youtube.com/embed/...`).
+3. Búsqueda en Spotify y YouTube desde la app, que usa la función Edge `music-search`.
+
+El audio de Spotify y YouTube no se descarga ni se extrae: se muestra su reproductor oficial y hace falta conexión para que suene. La búsqueda necesita credenciales de servidor:
+
+- `SPOTIFY_CLIENT_ID` y `SPOTIFY_CLIENT_SECRET` de una app de Spotify, con el flujo [client credentials de la Web API](https://developer.spotify.com/business/documentation/web-api/concepts/client-credentials-flow) y la [búsqueda](https://developer.spotify.com/business/documentation/web-api/reference/search). Una cuenta normal de Spotify no sirve para buscar: hace falta una app creada en el panel de desarrolladores.
+- `YOUTUBE_API_KEY` es opcional; sin ella solo se busca en Spotify.
+
+Sin esas claves la app sigue funcionando y se puede pegar el enlace.
+
+## Función TURN para las llamadas
+
+`js/config.js` puede seguir llevando `ICE_SERVERS` a mano. Si se deja vacío, la app pide credenciales temporales a la función Edge `turn-credentials`, que las genera con Cloudflare TURN y nunca expone el token en el navegador. Si la función no está desplegada o falla, la llamada sigue con STUN; y si no se genera ni un candidato, la llamada lo dice en vez de esperar 18 segundos.
+
+Secretos que hay que poner en Supabase, en *Edge Functions → Secrets*:
+
+- `TURN_KEY_ID` y `TURN_KEY_API_TOKEN`: se crean en el panel de Cloudflare, en *Realtime → TURN*, y se usan según la [API de credenciales de Cloudflare](https://developers.cloudflare.com/realtime/turn/generate-credentials/).
+
+Para desplegar las dos funciones nuevas:
+
+```bash
+supabase functions deploy turn-credentials
+supabase functions deploy music-search
+```
 
 ## Chats de grupo
 
@@ -134,7 +174,8 @@ de las dos personas es restrictiva (empresa, NAT simétrico, algunos datos móvi
 conexión de medios no se abre: en ese caso la llamada muestra a los 18 segundos que
 no se pudo conectar el audio y el vídeo, en vez de quedarse «preparando», y hace
 falta un servidor TURN. Se puede configurar en `js/config.js` con
-`ICE_SERVERS`, sin tocar el código. La señalización se relee cada pocos segundos
+`ICE_SERVERS`, sin tocar el código, o dejar que la función `turn-credentials`
+pida credenciales temporales a Cloudflare TURN (ver más arriba). La señalización se relee cada pocos segundos
 hasta que la llamada conecta, así que una señal perdida no deja la llamada colgada.
 
 ## Llamadas de grupo
@@ -196,7 +237,7 @@ La clave `anon` es pública por diseño: la seguridad la garantizan las reglas R
 ├── js/api.js           Capa de datos: Supabase o modo demo
 ├── js/app.js           Interfaz, rutas y vistas
 ├── js/direct-calls.js  Llamadas directas uno a uno (WebRTC y señalización)
-├── supabase/functions  Funciones Edge (envío de correo de los canales)
+├── supabase/functions  Funciones Edge (correo de canales, TURN y búsqueda de música)
 ├── supabase/schema.sql Base de datos, seguridad y almacenamiento
 └── supabase/migrations Migraciones posteriores al esquema inicial
 ```

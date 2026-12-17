@@ -9,11 +9,10 @@
 (() => {
   "use strict";
 
-  const ICE = {
-    iceServers: (window.NEXA_CONFIG && Array.isArray(window.NEXA_CONFIG.ICE_SERVERS) && window.NEXA_CONFIG.ICE_SERVERS.length)
-      ? window.NEXA_CONFIG.ICE_SERVERS
-      : [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }],
-  };
+  const FALLBACK_ICE = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+  ];
 
   const node = (tag, cls, html) => {
     const n = document.createElement(tag);
@@ -37,6 +36,23 @@
       video: true,
     };
     const peerName = new Map();
+
+    // Los servidores ICE se resuelven una vez por llamada: config.js manda y,
+    // si no hay TURN fijo, se piden credenciales temporales a la función
+    // turn-credentials (Cloudflare TURN). Si falla, la llamada sigue con STUN.
+    const iceReady = (async () => {
+      const cfg = window.NEXA_CONFIG || {};
+      if (Array.isArray(cfg.ICE_SERVERS) && cfg.ICE_SERVERS.length) return cfg.ICE_SERVERS;
+      if (typeof api.iceServers === "function") {
+        try {
+          const list = await api.iceServers();
+          return (Array.isArray(list) && list.length) ? list : FALLBACK_ICE;
+        } catch (e) {
+          return FALLBACK_ICE;
+        }
+      }
+      return FALLBACK_ICE;
+    })();
 
     const overlay = node("div", "call-overlay");
     overlay.setAttribute("role", "dialog");
@@ -109,10 +125,10 @@
       return stream;
     }
 
-    function ensurePeer(id) {
+    async function ensurePeer(id) {
       const known = state.peers.get(id);
       if (known) return known;
-      const pc = new RTCPeerConnection(ICE);
+      const pc = new RTCPeerConnection({ iceServers: await iceReady });
       const entry = { pc, pending: [], id };
       state.peers.set(id, entry);
       addTile(id, peerName.get(id));
@@ -144,7 +160,7 @@
     }
 
     async function offerTo(id) {
-      const entry = ensurePeer(id);
+      const entry = await ensurePeer(id);
       const offer = await entry.pc.createOffer();
       await entry.pc.setLocalDescription(offer);
       await send("offer", { to: id, sdp: offer.sdp, type: offer.type });
@@ -169,7 +185,7 @@
       }
       if (sig.kind === "offer") {
         if (payload.to && payload.to !== me.id) return;
-        const entry = ensurePeer(fromId);
+        const entry = await ensurePeer(fromId);
         addTile(fromId, payload.name);
         await entry.pc.setRemoteDescription({ type: "offer", sdp: payload.sdp });
         for (const c of entry.pending.splice(0)) await entry.pc.addIceCandidate(c).catch(() => {});

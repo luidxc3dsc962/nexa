@@ -15,6 +15,10 @@
   const USERNAME_RE = /^[a-z0-9._]{3,24}$/;
   const T = (k, v) => (window.NexaI18n ? window.NexaI18n.t(k, v) : k);
   const PROFILE_FIELDS = ["username", "full_name", "bio", "avatar_url", "song_title", "song_artist", "song_url"];
+  const STUN_SERVERS = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+  ];
 
   // ---------- utilidades comunes ----------
   const uuid = () =>
@@ -49,6 +53,25 @@
   function checkAudio(file, maxMb = 20) {
     if (!file.type.startsWith("audio/")) throw new Error(T("e_audio"));
     if (file.size > maxMb * 1024 * 1024) throw new Error(T("e_audio_big", { mb: maxMb }));
+  }
+
+  function attachmentKind(file) {
+    if (file.type.startsWith("image/")) return "image";
+    if (file.type.startsWith("video/")) return "video";
+    if (file.type.startsWith("audio/")) return "audio";
+    return "file";
+  }
+
+  // Solo se envían al insert las columnas de adjunto que existen.
+  function cleanAttachment(a) {
+    if (!a || !a.attachment_path) return null;
+    return {
+      attachment_path: String(a.attachment_path),
+      attachment_type: ["image", "video", "audio", "file"].includes(a.attachment_type) ? a.attachment_type : "file",
+      attachment_name: String(a.attachment_name || "").slice(0, 200),
+      attachment_mime: String(a.attachment_mime || "").slice(0, 120),
+      attachment_bytes: Number(a.attachment_bytes) || null,
+    };
   }
 
   function groupStories(rows, me) {
@@ -111,12 +134,72 @@
     const POST = `id,user_id,media_url,media_type,is_reel,caption,created_at,${author("posts")},likes(count),comments(count)`;
     const COMMENT = `id,body,created_at,user_id,${author("comments")}`;
     const clean = (q) => String(q || "").replace(/[%,()*\\:]/g, " ").trim();
+    let iceCache = null;
 
     async function upload(file, folder) {
       const ext = ((file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "")) || "bin";
       const path = `${uid()}/${folder}/${uuid()}.${ext}`;
       ok(await sb.storage.from("media").upload(path, file, { contentType: file.type || undefined }));
       return sb.storage.from("media").getPublicUrl(path).data.publicUrl;
+    }
+
+    // Servidores ICE: config.js manda; si no hay TURN fijo, se piden
+    // credenciales temporales a la función turn-credentials (Cloudflare TURN).
+    // Si la función falla o no está configurada, la llamada sigue con STUN.
+    async function iceServers() {
+      const cfg = window.NEXA_CONFIG || {};
+      if (Array.isArray(cfg.ICE_SERVERS) && cfg.ICE_SERVERS.length) return cfg.ICE_SERVERS;
+      if (iceCache && Date.now() - iceCache.at < 45 * 60 * 1000) return iceCache.list;
+      try {
+        const { data, error } = await sb.functions.invoke(cfg.TURN_FUNCTION || "turn-credentials", { body: {} });
+        if (error) throw error;
+        const list = Array.isArray(data && data.iceServers) ? data.iceServers : [];
+        if (!list.length) return STUN_SERVERS;
+        const all = [...STUN_SERVERS, ...list];
+        iceCache = { at: Date.now(), list: all };
+        return all;
+      } catch (e) {
+        return STUN_SERVERS;
+      }
+    }
+
+    // Enlaces firmados de los archivos del chat. El bucket "chat" es privado:
+    // sin este paso nadie ve la foto, y el enlace caduca en una hora.
+    async function signChatFiles(paths) {
+      const list = [...new Set((paths || []).filter(Boolean))];
+      const map = {};
+      if (!list.length) return map;
+      try {
+        const res = await sb.storage.from("chat").createSignedUrls(list, 3600);
+        if (!res.error && Array.isArray(res.data)) {
+          for (const d of res.data) if (d.signedUrl) map[d.path] = d.signedUrl;
+        }
+      } catch (e) { /* sin enlace: el mensaje muestra el hueco */ }
+      return map;
+    }
+
+    async function uploadChatFile(file, scope) {
+      if (!file) throw new Error(T("attach_failed"));
+      if (file.size > 25 * 1024 * 1024) throw new Error(T("e_file_big", { mb: 25 }));
+      const me = uid();
+      let folder;
+      if (scope && scope.conversationId) {
+        folder = `g/${scope.conversationId}`;
+      } else {
+        const pair = [me, scope && scope.peerId].filter(Boolean).sort();
+        if (pair.length < 2) throw new Error(T("attach_failed"));
+        folder = `d/${pair[0]}_${pair[1]}`;
+      }
+      const ext = ((String(file.name || "").split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "")) || "bin";
+      const path = `${folder}/${uuid()}.${ext}`;
+      ok(await sb.storage.from("chat").upload(path, file, { contentType: file.type || undefined }));
+      return {
+        attachment_path: path,
+        attachment_type: attachmentKind(file),
+        attachment_name: String(file.name || "").slice(0, 200),
+        attachment_mime: file.type || "",
+        attachment_bytes: file.size,
+      };
     }
 
     // Las historias restringidas viven en un bucket privado: se leen con
@@ -437,6 +520,33 @@
         if (q) b = b.or(`title.ilike.%${q}%,artist.ilike.%${q}%,genre.ilike.%${q}%,mood.ilike.%${q}%`);
         return ok(await b);
       },
+      // Spotify y YouTube: la búsqueda la hace la función music-search para no
+      // llevar claves al navegador. Sin claves devuelve notConfigured y la app
+      // ofrece pegar el enlace, que no necesita ninguna clave.
+      async musicProvidersSearch(q) {
+        const cfg = window.NEXA_CONFIG || {};
+        try {
+          const { data, error } = await sb.functions.invoke(cfg.MUSIC_FUNCTION || "music-search", {
+            body: { q: String(q || "").slice(0, 80), limit: 10 },
+          });
+          if (error) {
+            let payload = null;
+            try { payload = error.context ? await error.context.json() : null; } catch (e) { payload = null; }
+            if (payload && payload.error === "provider_not_configured") return { tracks: [], notConfigured: true };
+            return { tracks: [], notConfigured: true };
+          }
+          return {
+            tracks: Array.isArray(data && data.tracks) ? data.tracks : [],
+            notConfigured: Boolean(data && data.notConfigured),
+          };
+        } catch (e) {
+          return { tracks: [], notConfigured: true };
+        }
+      },
+
+      async iceServers() { return iceServers(); },
+      async signChatFiles(paths) { return signChatFiles(paths); },
+      async uploadChatFile(file, scope) { return uploadChatFile(file, scope); },
 
       // ----- mensajes -----
       async conversations() {
@@ -452,10 +562,13 @@
           .or(`and(sender_id.eq.${me},receiver_id.eq.${otherId}),and(sender_id.eq.${otherId},receiver_id.eq.${me})`)
           .order("created_at").limit(500));
       },
-      async sendMessage(otherId, body) {
+      async sendMessage(otherId, body, attachment) {
         body = String(body || "").trim().slice(0, 2000);
-        if (!body) throw new Error(T("e_write_message"));
-        return ok(await sb.from("messages").insert({ sender_id: uid(), receiver_id: otherId, body }).select("*").single());
+        const att = cleanAttachment(attachment);
+        if (!body && !att) throw new Error(T("e_write_message"));
+        return ok(await sb.from("messages")
+          .insert({ sender_id: uid(), receiver_id: otherId, body, ...(att || {}) })
+          .select("*").single());
       },
       async markRead(otherId) {
         ok(await sb.from("messages").update({ read_at: new Date().toISOString() })
@@ -471,7 +584,7 @@
         if (!list.length) return [];
         const ids = list.map((m) => m.conversation_id);
         const [msgs, members] = await Promise.all([
-          ok(await sb.from("messages").select("id,conversation_id,sender_id,body,created_at")
+          ok(await sb.from("messages").select("id,conversation_id,sender_id,body,created_at,attachment_path,attachment_type,attachment_name")
             .in("conversation_id", ids).order("created_at", { ascending: false }).limit(500)),
           ok(await sb.from("conversation_members").select("conversation_id,user_id").in("conversation_id", ids)),
         ]);
@@ -508,14 +621,16 @@
       },
       async groupMessages(id) {
         return ok(await sb.from("messages")
-          .select("id,body,created_at,sender_id,conversation_id,sender:profiles!messages_sender_id_fkey(id,username,avatar_url)")
+          .select("id,body,created_at,sender_id,conversation_id,attachment_path,attachment_type,attachment_name,attachment_mime,attachment_bytes,sender:profiles!messages_sender_id_fkey(id,username,avatar_url)")
           .eq("conversation_id", id).order("created_at").limit(500));
       },
-      async sendGroupMessage(id, body) {
+      async sendGroupMessage(id, body, attachment) {
         body = String(body || "").trim().slice(0, 2000);
-        if (!body) throw new Error(T("e_write_message"));
-        return ok(await sb.from("messages").insert({ sender_id: uid(), conversation_id: id, body })
-          .select("id,body,created_at,sender_id,conversation_id").single());
+        const att = cleanAttachment(attachment);
+        if (!body && !att) throw new Error(T("e_write_message"));
+        return ok(await sb.from("messages")
+          .insert({ sender_id: uid(), conversation_id: id, body, ...(att || {}) })
+          .select("id,body,created_at,sender_id,conversation_id,attachment_path,attachment_type,attachment_name,attachment_mime,attachment_bytes").single());
       },
       async markGroupRead(id) {
         ok(await sb.from("conversation_members").update({ last_read_at: new Date().toISOString() })
@@ -1264,6 +1379,14 @@
       async musicSearch(q) {
         q = String(q || "").trim().toLowerCase();
         return DEMO_MUSIC.filter((m) => !q || `${m.title} ${m.artist}`.toLowerCase().includes(q));
+      },
+
+      // En modo demo no hay función de música ni TURN: se avisa en la interfaz
+      // y las llamadas usan STUN.
+      async musicProvidersSearch() { return { tracks: [], notConfigured: true }; },
+      async iceServers() {
+        const cfg = window.NEXA_CONFIG || {};
+        return Array.isArray(cfg.ICE_SERVERS) && cfg.ICE_SERVERS.length ? cfg.ICE_SERVERS : STUN_SERVERS;
       },
 
       async conversations() {

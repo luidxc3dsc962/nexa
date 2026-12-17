@@ -85,6 +85,8 @@
     check: '<path d="m4 12 5 5 11-11"/>',
     camera: '<path d="M3 8h3l2-3h8l2 3h3v12H3z"/><circle cx="12" cy="13" r="3.5"/>',
     archive: '<path d="M3 7h6l2 2h10v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
+    file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+    clip: '<path d="M20 11.5 12 19.5a4.6 4.6 0 0 1-6.5-6.5l8-8a3.2 3.2 0 0 1 4.5 4.5l-8 8a1.8 1.8 0 0 1-2.5-2.5l7-7"/>',
   };
   const icon = (name, cls = "") => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
 
@@ -474,9 +476,111 @@
     }).join("");
   }
 
+  function musicProviderLabel(m) {
+    if (!m) return "";
+    if (m.provider === "spotify") return "Spotify";
+    if (m.provider === "youtube") return "YouTube";
+    return m.license || "";
+  }
+
+  function musicChipInner(m) {
+    const prov = musicProviderLabel(m);
+    return `${icon("music")}<span class="mc-meta"><strong>${esc(m.title || prov)}</strong><span>${esc(m.artist || "")}${prov ? ` · ${esc(prov)}` : ""}</span></span>`;
+  }
+
   function musicChip(m) {
     if (!m) return "";
-    return `<div class="music-chip">${icon("music")}<span class="mc-meta"><strong>${esc(m.title || "")}</strong><span>${esc(m.artist || "")}</span></span></div>`;
+    return `<div class="music-chip">${musicChipInner(m)}</div>`;
+  }
+
+  // Spotify y YouTube se reproducen con su reproductor oficial incrustado:
+  // no se descarga ni se extrae el audio.
+  function musicEmbedUrl(m) {
+    if (!m || !m.provider_track_id) return "";
+    const id = encodeURIComponent(m.provider_track_id);
+    if (m.provider === "spotify") {
+      const kind = ["track", "album", "playlist", "episode", "artist", "show"].includes(m.provider_type)
+        ? m.provider_type : "track";
+      return `https://open.spotify.com/embed/${kind}/${id}?utm_source=generator&theme=0`;
+    }
+    if (m.provider === "youtube") {
+      return `https://www.youtube.com/embed/${id}?autoplay=1&playsinline=1&rel=0&loop=1&playlist=${id}`;
+    }
+    return "";
+  }
+
+  function musicLinkTrack(provider, provider_type, provider_track_id) {
+    return {
+      provider, provider_type, provider_track_id,
+      title: "", artist: "", artwork_url: "", preview_url: "",
+      license: provider === "spotify" ? "Spotify" : "YouTube",
+      start_seconds: 0, duration_seconds: null, territories: [], lyrics: null,
+    };
+  }
+
+  function parseMusicLink(raw) {
+    const value = String(raw || "").trim();
+    if (!value) return null;
+    let u;
+    try {
+      u = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+    } catch (e) { return null; }
+    const host = u.hostname.replace(/^www\./, "").toLowerCase();
+
+    if (host === "open.spotify.com") {
+      const m = u.pathname.match(/\/(track|album|playlist|episode|artist|show)\/([A-Za-z0-9]+)/);
+      if (m) return musicLinkTrack("spotify", m[1], m[2]);
+      const uri = value.match(/^spotify:(track|album|playlist|episode|artist|show):([A-Za-z0-9]+)$/);
+      if (uri) return musicLinkTrack("spotify", uri[1], uri[2]);
+      return null;
+    }
+    if (host === "youtu.be") {
+      const id = u.pathname.split("/").filter(Boolean)[0];
+      return id ? musicLinkTrack("youtube", "video", id) : null;
+    }
+    if (host === "youtube.com" || host === "music.youtube.com" || host === "m.youtube.com") {
+      const v = u.searchParams.get("v");
+      if (v) return musicLinkTrack("youtube", "video", v);
+      const m = u.pathname.match(/\/(shorts|embed|live)\/([A-Za-z0-9_-]{6,})/);
+      if (m) return musicLinkTrack("youtube", "video", m[2]);
+    }
+    return null;
+  }
+
+  function attachLabel(kind) {
+    if (kind === "image") return t("attach_image");
+    if (kind === "video") return t("attach_video");
+    if (kind === "audio") return t("attach_audio");
+    return t("attach_file");
+  }
+
+  function attachHtml(m) {
+    const p = m && m.attachment_path;
+    if (!p) return "";
+    const name = esc(m.attachment_name || "");
+    const kind = m.attachment_type || "file";
+    if (kind === "image") return `<img class="msg-img" alt="${name || esc(t("attach_image"))}" data-chatfile="${esc(p)}">`;
+    if (kind === "video") return `<video class="msg-media" controls preload="metadata" data-chatfile="${esc(p)}"></video>`;
+    if (kind === "audio") return `<audio class="msg-media" controls preload="none" data-chatfile="${esc(p)}"></audio>`;
+    return `<a class="msg-file" href="#" target="_blank" rel="noopener" download="${name}" data-chatfile="${esc(p)}">${icon("file")}<span>${name || esc(t("attach_file"))}</span></a>`;
+  }
+
+  // Los adjuntos del chat viven en un bucket privado: se piden enlaces
+  // firmados de una hora justo antes de mostrarlos.
+  async function hydrateFiles(root) {
+    if (!root || !api || typeof api.signChatFiles !== "function") return;
+    const els = $$("[data-chatfile]", root).filter((el) => !el.dataset.filled);
+    if (!els.length) return;
+    const paths = [...new Set(els.map((el) => el.dataset.chatfile))];
+    let map = {};
+    try { map = await api.signChatFiles(paths); } catch (e) { return; }
+    els.forEach((el) => {
+      const url = map[el.dataset.chatfile];
+      if (!url) return;
+      el.dataset.filled = "1";
+      if (el.tagName === "A") el.href = url;
+      else el.src = url;
+    });
   }
 
   function storyBar(groups) {
@@ -514,6 +618,7 @@
     let paused = false;
     let endAt = 0;
     let remain = 0;
+    let musicOpen = false;
 
     const cur = () => (groups[gi] && groups[gi].stories[si]) || null;
 
@@ -521,6 +626,9 @@
     function stopMedia() {
       const v = $("video", dlg);
       if (v) v.pause();
+      const player = $("[data-player]", dlg);
+      if (player) { player.innerHTML = ""; player.hidden = true; }
+      musicOpen = false;
       if (audio) { try { audio.pause(); } catch (e) { /* nada */ } audio = null; }
     }
     function close() {
@@ -598,6 +706,9 @@
                 : `<img class="story-media" src="${esc(src)}" alt="${esc(t("story_by", { u: g.user.username }))}">`}
             <div class="story-ovs">${overlayHtml(st.overlays)}</div>
             ${musicChip(st.music)}
+            ${st.music && musicEmbedUrl(st.music)
+              ? `<div class="story-player" data-player hidden></div>`
+              : ""}
             ${cf ? `<span class="cf-watermark">${icon("star")}${esc(t("aud_close_friends"))}</span>` : ""}
           </div>
           <button class="story-nav prev" type="button" aria-label="${t("prev")}"></button>
@@ -657,8 +768,8 @@
           if (e.target.closest("[data-react]")) return;
           pause();
         });
-        stage.addEventListener("pointerup", () => resume());
-        stage.addEventListener("pointercancel", () => resume());
+        stage.addEventListener("pointerup", () => { if (!musicOpen) resume(); });
+        stage.addEventListener("pointercancel", () => { if (!musicOpen) resume(); });
       }
 
       $(".prev", dlg).onclick = (e) => { e.stopPropagation(); prev(); };
@@ -675,6 +786,39 @@
           snd.innerHTML = icon(muted ? "mute" : "sound");
           snd.setAttribute("aria-label", muted ? t("sound_on") : t("sound_off"));
         };
+      }
+
+      const chipEl = $(".music-chip", dlg);
+      const playerEl = $("[data-player]", dlg);
+      if (chipEl && playerEl) {
+        chipEl.classList.add("ext");
+        chipEl.setAttribute("role", "button");
+        chipEl.tabIndex = 0;
+        const stopIt = (e) => e.stopPropagation();
+        const togglePlayer = (e) => {
+          if (e) e.stopPropagation();
+          if (playerEl.hidden) {
+            playerEl.innerHTML = `<iframe src="${esc(musicEmbedUrl(st.music))}" title="${esc(st.music.title || musicProviderLabel(st.music))}" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
+            playerEl.classList.toggle("sp", st.music.provider === "spotify");
+            playerEl.hidden = false;
+            musicOpen = true;
+            pause();
+          } else {
+            playerEl.innerHTML = "";
+            playerEl.hidden = true;
+            playerEl.classList.remove("sp");
+            musicOpen = false;
+            resume();
+          }
+        };
+        chipEl.addEventListener("pointerdown", stopIt);
+        chipEl.addEventListener("pointerup", stopIt);
+        chipEl.onclick = togglePlayer;
+        chipEl.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); togglePlayer(e); }
+        });
+        playerEl.addEventListener("pointerdown", stopIt);
+        playerEl.addEventListener("pointerup", stopIt);
       }
 
       const reply = $("[data-reply]", dlg);
@@ -773,45 +917,87 @@
       <div class="dlg-head"><h2>${t("music_pick")}</h2>
         <button type="button" class="icon-btn" data-x aria-label="${t("close")}">${icon("close")}</button></div>
       <div class="dlg-body">
+        <div class="music-link">
+          <input class="input" id="mlink" type="url" placeholder="${t("music_link_ph")}" aria-label="${t("music_link_ph")}" autocomplete="off">
+          <button class="btn ghost small" type="button" data-mlink>${t("music_link_add")}</button>
+        </div>
+        <p class="form-error" data-mlerr></p>
         <label class="search-box small">${icon("search")}<input type="search" id="mq" placeholder="${t("music_search")}" aria-label="${t("music_search")}"></label>
+        <div id="mpres" class="list"></div>
         <div id="mres" class="list"></div>
       </div>`;
     $("[data-x]", dlg).onclick = () => dlg.close();
     const box = $("#mres", dlg);
-    const draw = (rows) => {
-      if (!rows.length) {
+    const pbox = $("#mpres", dlg);
+    const err = $("[data-mlerr]", dlg);
+
+    const pick = (m) => {
+      dlg.close();
+      cb({
+        provider: m.provider || "", provider_type: m.provider_type || "track",
+        provider_track_id: m.provider_track_id || "",
+        title: m.title || "", artist: m.artist || "",
+        artwork_url: m.artwork_url || "", preview_url: m.preview_url || "",
+        start_seconds: Number(m.start_seconds) || 0, duration_seconds: m.duration_seconds || null,
+        license: m.license || "", territories: m.territories || [], lyrics: m.lyrics || null,
+      });
+    };
+
+    const songRow = (m, i, attr) => `
+      <button class="song-row" type="button" ${attr}="${i}">
+        ${m.artwork_url ? `<img class="song-art" src="${esc(m.artwork_url)}" alt="">` : `<span class="song-art">${icon("music")}</span>`}
+        <span class="song-meta"><strong>${esc(m.title || musicProviderLabel(m))}</strong><span class="muted small">${esc(m.artist || "")}</span></span>
+        ${musicProviderLabel(m) ? `<span class="pill">${esc(musicProviderLabel(m))}</span>` : ""}
+      </button>`;
+
+    const drawCatalog = (rows) => {
+      if (!rows || !rows.length) {
         box.innerHTML = `<div class="empty small"><p class="muted">${t("music_empty")}</p><p class="muted small">${t("music_empty_text")}</p></div>`;
         return;
       }
-      box.innerHTML = rows.map((m, i) => `
-        <button class="song-row" type="button" data-song="${i}">
-          ${m.artwork_url ? `<img class="song-art" src="${esc(m.artwork_url)}" alt="">` : `<span class="song-art">${icon("music")}</span>`}
-          <span class="song-meta"><strong>${esc(m.title)}</strong><span class="muted small">${esc(m.artist)}</span></span>
-          ${m.license ? `<span class="pill">${esc(m.license)}</span>` : ""}
-        </button>`).join("");
+      box.innerHTML = `<p class="music-block-title">${t("music_catalog")}</p>` + rows.map((m, i) => songRow(m, i, "data-song")).join("");
       $$("[data-song]", box).forEach((b) => {
-        b.onclick = () => {
-          const m = rows[Number(b.dataset.song)];
-          dlg.close();
-          cb({
-            provider: m.provider, provider_track_id: m.provider_track_id, title: m.title, artist: m.artist,
-            artwork_url: m.artwork_url || "", preview_url: m.preview_url || "",
-            start_seconds: Number(m.start_seconds) || 0, duration_seconds: m.duration_seconds || null,
-            license: m.license || "", territories: m.territories || [], lyrics: m.lyrics || null,
-          });
-        };
+        b.onclick = () => pick(rows[Number(b.dataset.song)]);
       });
     };
+
+    const drawProviders = (res, q) => {
+      if (!q) { pbox.innerHTML = ""; return; }
+      const rows = (res && res.tracks) || [];
+      if (!rows.length) {
+        pbox.innerHTML = res && res.notConfigured ? `<p class="muted small">${t("music_need_config")}</p>` : "";
+        return;
+      }
+      pbox.innerHTML = `<p class="music-block-title">${t("music_sources")}</p>` + rows.map((m, i) => songRow(m, i, "data-prow")).join("");
+      $$("[data-prow]", pbox).forEach((b) => {
+        b.onclick = () => pick(rows[Number(b.dataset.prow)]);
+      });
+    };
+
+    const addLink = () => {
+      err.textContent = "";
+      const parsed = parseMusicLink($("#mlink", dlg).value);
+      if (!parsed) { err.textContent = t("music_link_bad"); return; }
+      pick(parsed);
+    };
+    $("[data-mlink]", dlg).onclick = addLink;
+    $("#mlink", dlg).addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); addLink(); }
+    });
+
     let timer = null;
     $("#mq", dlg).addEventListener("input", (e) => {
       clearTimeout(timer);
       const q = e.target.value.trim();
       timer = setTimeout(async () => {
-        try { draw(await api.musicSearch(q)); } catch (err) { box.innerHTML = `<p class="form-error">${esc(err.message)}</p>`; }
+        try { drawCatalog(await api.musicSearch(q)); } catch (ex) { box.innerHTML = `<p class="form-error">${esc(ex.message)}</p>`; }
+        if (typeof api.musicProvidersSearch === "function") {
+          try { drawProviders(await api.musicProvidersSearch(q), q); } catch (ex) { pbox.innerHTML = ""; }
+        }
       }, 220);
     });
     dlg.showModal();
-    api.musicSearch("").then(draw).catch((e) => {
+    api.musicSearch("").then(drawCatalog).catch((e) => {
       box.innerHTML = `<p class="form-error">${esc(e.message)}</p>`;
     });
   }
@@ -1014,7 +1200,7 @@
       if (!edMusic) return;
       edMusic.hidden = !music;
       edMusic.innerHTML = music
-        ? `<span class="music-chip">${icon("music")}<span class="mc-meta"><strong>${esc(music.title || "")}</strong><span>${esc(music.artist || "")}${music.license ? ` · ${esc(music.license)}` : ""}</span></span></span>
+        ? `<span class="music-chip">${musicChipInner(music)}</span>
            <button class="icon-btn" type="button" data-musicdel aria-label="${t("remove_music")}">${icon("close")}</button>`
         : "";
       const delSong = $("[data-musicdel]", edMusic);
@@ -1024,7 +1210,7 @@
       openMusicPicker((m) => {
         music = m;
         paintMusic();
-        toast(`${t("music_selected")}: ${m.title}`);
+        toast(`${t("music_selected")}: ${m.title || musicProviderLabel(m)}`);
       });
     };
     $("[data-tool=rotate]", dlg).onclick = () => { rot = (rot + 90) % 360; applyRot(); };
@@ -1826,23 +2012,30 @@
 
     const msgHtml = (m) => {
       const mine = m.sender_id === me.id;
-      return `<div data-mid="${esc(m.id)}" class="msg ${mine ? "out" : "in"}" data-tr-scope><span class="tr-text">${esc(m.body)}</span><time>${timeAgo(m.created_at)}${mine ? "" : ` · ${trButton()}`}</time></div>`;
+      const body = m.body ? `<span class="tr-text">${esc(m.body)}</span>` : "";
+      return `<div data-mid="${esc(m.id)}" class="msg ${mine ? "out" : "in"}" data-tr-scope>${body}${attachHtml(m)}<time>${timeAgo(m.created_at)}${mine ? "" : ` · ${trButton()}`}</time></div>`;
     };
     const memberById = new Map((group ? group.members : []).map((u) => [u.id, u]));
     const senderOf = (m) => m.sender || memberById.get(m.sender_id) || { id: m.sender_id, username: t("someone"), avatar_url: "" };
     const gMsgHtml = (m) => {
       const mine = m.sender_id === me.id;
       const who = senderOf(m);
+      const body = m.body ? `<span class="tr-text">${esc(m.body)}</span>` : "";
       return `<div data-mid="${esc(m.id)}" class="msg gmsg ${mine ? "out" : "in"}" data-tr-scope>
         ${mine ? "" : `<span class="msg-who">${esc(who.username)}</span>`}
-        <span class="tr-text">${esc(m.body)}</span>
+        ${body}${attachHtml(m)}
         <time>${timeAgo(m.created_at)}${mine ? "" : ` · ${trButton()}`}</time></div>`;
+    };
+    const previewText = (m) => {
+      if (!m) return "";
+      if (m.body) return m.body;
+      return m.attachment_path ? attachLabel(m.attachment_type) : "";
     };
     const convHtml = (c) => `
       <a class="conv ${other && c.other.id === other.id ? "active" : ""}" href="#/messages/${encodeURIComponent(c.other.id)}">
         ${avatar(c.other, "md")}
         <span class="user-meta"><strong>${esc(c.other.username)}</strong>
-          <span class="muted small">${c.last.sender_id === me.id ? `${t("you")}: ` : ""}${esc(trunc(c.last.body, 38))} · ${timeAgo(c.last.created_at)}</span></span>
+          <span class="muted small">${c.last.sender_id === me.id ? `${t("you")}: ` : ""}${esc(trunc(previewText(c.last), 38))} · ${timeAgo(c.last.created_at)}</span></span>
         ${c.unread && !(other && c.other.id === other.id) ? '<i class="dot"></i>' : ""}
       </a>`;
     const gConvHtml = (g) => {
@@ -1852,12 +2045,17 @@
       <a class="conv ${active ? "active" : ""}" href="#/messages/g/${encodeURIComponent(g.id)}">
         <span class="gavatar">${icon("users")}</span>
         <span class="user-meta"><strong>${esc(g.title)}</strong>
-          <span class="muted small">${last ? `${last.sender_id === me.id ? `${t("you")}: ` : ""}${esc(trunc(last.body, 34))} · ${timeAgo(last.created_at)}` : t("group_member_count", { n: g.members })}</span></span>
+          <span class="muted small">${last ? `${last.sender_id === me.id ? `${t("you")}: ` : ""}${esc(trunc(previewText(last), 34))} · ${timeAgo(last.created_at)}` : t("group_member_count", { n: g.members })}</span></span>
         ${g.unread && !active ? `<i class="unread-n">${g.unread > 9 ? "9+" : g.unread}</i>` : ""}
       </a>`;
     };
     const groupListHtml = (rows) => rows.length ? `<p class="side-label">${t("groups")}</p>${rows.map(gConvHtml).join("")}` : "";
 
+    const attachUi = api.mode === "supabase"
+      ? `<button type="button" class="icon-btn" data-attach aria-label="${t("attach")}" title="${t("attach")}">${icon("clip")}</button>
+         <input type="file" hidden data-attachfile accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip,.rar,.7z">
+         <span class="attach-chip" data-attachchip hidden></span>`
+      : "";
     const groupPane = group ? `
       <header class="chat-head">
         <a class="icon-btn back" href="#/messages" aria-label="${t("back")}">${icon("back")}</a>
@@ -1874,7 +2072,7 @@
       </header>
       <div class="gmembers" id="gMembers" hidden></div>
       <div class="chat-log" id="chatLog">${gmsgs.length ? gmsgs.map(gMsgHtml).join("") : `<p class="muted center pad" id="noMsgs">${t("group_empty_text")}</p>`}</div>
-      <form class="chat-form" id="chatForm"><input name="body" maxlength="2000" placeholder="${t("group_write_ph")}" autocomplete="off" aria-label="${t("message")}"><button class="btn primary small" type="submit">${t("send")}</button></form>`
+      <form class="chat-form" id="chatForm">${attachUi}<input name="body" maxlength="2000" placeholder="${t("group_write_ph")}" autocomplete="off" aria-label="${t("message")}"><button class="btn primary small" type="submit">${t("send")}</button></form>`
       : null;
 
     const page = paint(tk, `
@@ -1901,7 +2099,7 @@
               </div>
             </header>
             <div class="chat-log" id="chatLog">${msgs.length ? msgs.map(msgHtml).join("") : `<p class="muted center pad" id="noMsgs">${esc(t("first_message", { u: other.username }))}</p>`}</div>
-            <form class="chat-form" id="chatForm"><input name="body" maxlength="2000" placeholder="${t("write_message_ph")}" autocomplete="off" aria-label="${t("message")}"><button class="btn primary small" type="submit">${t("send")}</button></form>`
+            <form class="chat-form" id="chatForm">${attachUi}<input name="body" maxlength="2000" placeholder="${t("write_message_ph")}" autocomplete="off" aria-label="${t("message")}"><button class="btn primary small" type="submit">${t("send")}</button></form>`
               : otherId
                 ? emptyState(t("account_missing"))
                 : `<div class="chat-empty">${icon("send", "big")}<h2>${t("your_messages")}</h2><p class="muted">${t("your_messages_text")}</p></div>`)}
@@ -2130,31 +2328,74 @@
     const log = $("#chatLog", page);
     const scrollDown = () => { if (log) log.scrollTop = log.scrollHeight; };
     scrollDown();
+    hydrateFiles(log);
     const append = (m, render) => {
       if (!log || $(`[data-mid="${CSS.escape(m.id)}"]`, log)) return;
       $("#noMsgs", page)?.remove();
       log.insertAdjacentHTML("beforeend", render(m));
+      hydrateFiles(log);
       scrollDown();
     };
 
     const form = $("#chatForm", page);
     if (form) {
+      const fileInput = $("[data-attachfile]", form);
+      const chip = $("[data-attachchip]", form);
+      let pendingFile = null;
+      const paintChip = () => {
+        if (!chip) return;
+        chip.hidden = !pendingFile;
+        chip.innerHTML = pendingFile
+          ? `${icon("file")}<span>${esc(pendingFile.name)}</span><button type="button" class="icon-btn" data-attachdel aria-label="${t("close")}">${icon("close")}</button>`
+          : "";
+      };
+      const clearFile = () => {
+        pendingFile = null;
+        if (fileInput) fileInput.value = "";
+        paintChip();
+      };
+      const attachBtn = $("[data-attach]", form);
+      if (attachBtn && fileInput) {
+        attachBtn.onclick = () => fileInput.click();
+        fileInput.onchange = () => {
+          const f = fileInput.files && fileInput.files[0];
+          if (!f) return;
+          if (f.size > 25 * 1024 * 1024) { toast(t("e_file_big", { mb: 25 }), "error"); fileInput.value = ""; return; }
+          pendingFile = f;
+          paintChip();
+        };
+      }
+      if (chip) {
+        chip.addEventListener("click", (e) => {
+          if (!e.target.closest("[data-attachdel]")) return;
+          clearFile();
+        });
+      }
+
       form.elements.body.focus();
       form.onsubmit = async (e) => {
         e.preventDefault();
         const input = form.elements.body;
         const body = input.value.trim();
-        if (!body) return;
-        input.value = "";
+        if (!body && !pendingFile) return;
+        const btn = $("[type=submit]", form);
+        if (btn) btn.disabled = true;
         try {
+          let attach = null;
+          if (pendingFile) {
+            attach = await api.uploadChatFile(pendingFile, group ? { conversationId: group.id } : { peerId: other.id });
+          }
           if (group) {
-            const m = await api.sendGroupMessage(group.id, body);
+            const m = await api.sendGroupMessage(group.id, body, attach);
             append({ ...m, sender: me }, gMsgHtml);
           } else {
-            append(await api.sendMessage(other.id, body), msgHtml);
+            append(await api.sendMessage(other.id, body, attach), msgHtml);
           }
+          input.value = "";
+          clearFile();
           refreshConvs();
-        } catch (ex) { input.value = body; toast(ex.message, "error"); }
+        } catch (ex) { toast(ex.message, "error"); }
+        finally { if (btn) btn.disabled = false; }
       };
     }
 

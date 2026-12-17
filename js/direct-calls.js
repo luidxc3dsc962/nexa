@@ -10,11 +10,10 @@
 (() => {
   "use strict";
 
-  const ICE = {
-    iceServers: (window.NEXA_CONFIG && Array.isArray(window.NEXA_CONFIG.ICE_SERVERS) && window.NEXA_CONFIG.ICE_SERVERS.length)
-      ? window.NEXA_CONFIG.ICE_SERVERS
-      : [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }],
-  };
+  const FALLBACK_ICE = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+  ];
 
   const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -68,8 +67,24 @@
     const st = {
       call, pc: null, local: null, pending: [], unsub: null, closed: false,
       audio: true, video: true, remoteDesc: false, timer: null, answered: false,
-      seen: new Set(), poll: null, netTimer: null, netWarned: false,
+      seen: new Set(), poll: null, netTimer: null, netWarned: false, candidates: 0,
     };
+
+    // Servidores ICE una vez por llamada: config.js manda; si no hay TURN fijo,
+    // se piden credenciales temporales a turn-credentials (Cloudflare TURN).
+    const iceReady = (async () => {
+      const cfg = window.NEXA_CONFIG || {};
+      if (Array.isArray(cfg.ICE_SERVERS) && cfg.ICE_SERVERS.length) return cfg.ICE_SERVERS;
+      if (typeof api.iceServers === "function") {
+        try {
+          const list = await api.iceServers();
+          return (Array.isArray(list) && list.length) ? list : FALLBACK_ICE;
+        } catch (e) {
+          return FALLBACK_ICE;
+        }
+      }
+      return FALLBACK_ICE;
+    })();
 
     const setStatus = (text) => { if (text) statusEl.textContent = text; };
 
@@ -87,13 +102,22 @@
       }, 18000);
     }
 
-    function ensurePc() {
+    async function ensurePc() {
       if (st.pc) return st.pc;
-      const pc = new RTCPeerConnection(ICE);
+      const pc = new RTCPeerConnection({ iceServers: await iceReady });
       st.pc = pc;
       if (st.local) for (const track of st.local.getTracks()) pc.addTrack(track, st.local);
       pc.onicecandidate = (e) => {
-        if (e.candidate) send("ice", { candidate: e.candidate.toJSON() });
+        if (e.candidate) {
+          st.candidates++;
+          send("ice", { candidate: e.candidate.toJSON() });
+        } else if (!st.candidates && !st.netWarned && !st.closed) {
+          // Sin un solo candidato no hay ruta posible: se dice en vez de
+          // esperar 18 segundos a que falle la conexión.
+          st.netWarned = true;
+          setStatus(t("call_net_error"));
+          hintEl.textContent = t("call_no_candidates");
+        }
       };
       pc.ontrack = (e) => {
         if (remoteVideo) remoteVideo.srcObject = e.streams[0];
@@ -125,7 +149,7 @@
     }
 
     async function offer() {
-      const pc = ensurePc();
+      const pc = await ensurePc();
       const o = await pc.createOffer();
       await pc.setLocalDescription(o);
       await send("offer", { sdp: o.sdp, type: o.type, name: me.username });
@@ -146,7 +170,7 @@
         return;
       }
       if (sig.kind === "offer") {
-        const pc = ensurePc();
+        const pc = await ensurePc();
         await pc.setRemoteDescription({ type: "offer", sdp: p.sdp });
         st.remoteDesc = true;
         for (const c of st.pending.splice(0)) await pc.addIceCandidate(c).catch(() => {});
@@ -157,7 +181,7 @@
         return;
       }
       if (sig.kind === "answer") {
-        const pc = ensurePc();
+        const pc = await ensurePc();
         if (!st.remoteDesc) {
           await pc.setRemoteDescription({ type: "answer", sdp: p.sdp });
           st.remoteDesc = true;
