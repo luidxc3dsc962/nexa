@@ -92,6 +92,13 @@ Secretos que hay que poner en Supabase, en *Edge Functions → Secrets*:
 
 - `TURN_KEY_ID` y `TURN_KEY_API_TOKEN`: se crean en el panel de Cloudflare, en *Realtime → TURN*, y se usan según la [API de credenciales de Cloudflare](https://developers.cloudflare.com/realtime/turn/generate-credentials/).
 
+Si no se pueden escribir esos secretos, la función también lee la tabla
+`public.turn_settings` (una sola fila con `id = 1`, `key_id` y `api_token`). La
+tabla tiene RLS activado, no tiene políticas y no concede permisos a `anon` ni a
+`authenticated`, así que solo la lee el rol de servicio. Los secretos, si
+existen, tienen prioridad sobre la tabla. Para cambiar las claves sin tocar
+código basta con un `update` en esa fila desde el editor SQL.
+
 Para desplegar las dos funciones nuevas:
 
 ```bash

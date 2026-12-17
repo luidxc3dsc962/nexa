@@ -5,12 +5,13 @@
 // duración a Cloudflare Realtime TURN y se devuelven al navegador, para no
 // poner nunca la clave de TURN en js/config.js.
 //
-// Secretos necesarios en la función:
-//   TURN_KEY_ID       (TURN Token ID de Cloudflare, no la clave secreta)
-//   TURN_KEY_API_TOKEN (API token con permiso Realtime)
+// Las claves se leen en este orden:
+//   1. Secretos de la función: TURN_KEY_ID y TURN_KEY_API_TOKEN.
+//   2. Tabla privada public.turn_settings (sin políticas RLS, solo la lee el
+//      rol de servicio), por si no hay forma de escribir los secretos.
 //
-// Sin esos secretos responde 503 turn_not_configured y la app sigue usando
-// STUN. Documentación:
+// Sin claves responde 503 turn_not_configured y la app sigue usando STUN.
+// Documentación:
 // https://developers.cloudflare.com/realtime/turn/generate-credentials/
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -28,16 +29,45 @@ const json = (body: unknown, status = 200) =>
 
 const TTL_SECONDS = 3600;
 
+type TurnKeys = { keyId: string; apiToken: string; source: "env" | "table" };
+
+// Claves de TURN: primero los secretos, luego la tabla privada.
+async function loadTurnKeys(): Promise<TurnKeys | null> {
+  const envKeyId = Deno.env.get("TURN_KEY_ID")?.trim();
+  const envToken = Deno.env.get("TURN_KEY_API_TOKEN")?.trim();
+  if (envKeyId && envToken) {
+    return { keyId: envKeyId, apiToken: envToken, source: "env" };
+  }
+
+  const url = Deno.env.get("SUPABASE_URL");
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !serviceKey) return null;
+
+  try {
+    const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
+    const { data } = await admin
+      .from("turn_settings")
+      .select("key_id, api_token")
+      .eq("id", 1)
+      .maybeSingle();
+    const keyId = typeof data?.key_id === "string" ? data.key_id.trim() : "";
+    const apiToken = typeof data?.api_token === "string" ? data.api_token.trim() : "";
+    if (keyId && apiToken) return { keyId, apiToken, source: "table" };
+  } catch (_e) {
+    // Si la tabla no existe o falla la lectura, se sigue como no configurado.
+  }
+  return null;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
-  const keyId = Deno.env.get("TURN_KEY_ID");
-  const apiToken = Deno.env.get("TURN_KEY_API_TOKEN");
-  if (!keyId || !apiToken) {
+  const keys = await loadTurnKeys();
+  if (!keys) {
     return json({
       error: "turn_not_configured",
-      detail: "Faltan los secretos TURN_KEY_ID y TURN_KEY_API_TOKEN en la función.",
+      detail: "Faltan las claves de TURN en los secretos de la función y en turn_settings.",
     }, 503);
   }
 
@@ -58,19 +88,21 @@ Deno.serve(async (req) => {
   const body: Record<string, unknown> = { ttl: TTL_SECONDS };
   if (userId) body.customIdentifier = userId;
 
+  const generateUrl =
+    "https://rtc.live.cloudflare.com/v1/turn/keys/" +
+    encodeURIComponent(keys.keyId) +
+    "/credentials/generate-ice-servers";
+
   let resp: Response;
   try {
-    resp = await fetch(
-      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
+    resp = await fetch(generateUrl, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + keys.apiToken,
+        "Content-Type": "application/json",
       },
-    );
+      body: JSON.stringify(body),
+    });
   } catch (e) {
     return json({
       error: "turn_unreachable",
