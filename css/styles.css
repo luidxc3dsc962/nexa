@@ -689,3 +689,30 @@ button.user-row { width: 100%; border: 0; background: none; color: inherit; text
   .call-grid { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
   .call-box { padding: 12px; }
 }
+
+/* ---------- canales de difusión ---------- */
+.channels-page .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.chan-row { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; }
+.chan-row:hover { background: #1a2034; }
+.chan-main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+.chan-main strong { font-size: 14px; }
+.channel-head { display: flex; align-items: center; gap: 12px; padding-bottom: 12px; }
+.channel-head .user-meta { flex: 1; min-width: 0; }
+.channel-head strong { font-size: 16px; }
+.channel-page .muted.small { margin: 0 0 10px; display: flex; align-items: center; gap: 6px; }
+.channel-page .muted.small .ic { width: 15px; height: 15px; }
+.chan-feed { display: grid; gap: 12px; margin: 8px 0 12px; }
+.chan-post { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: #141a29; }
+.chan-post header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.chan-post p { font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.channel-page .chat-form { border: 1px solid var(--line); border-radius: 14px; padding: 8px; }
+
+/* ---------- responder desde notificaciones ---------- */
+.notif-item { display: grid; gap: 0; }
+.notif-item + .notif-item { border-top: 1px solid var(--line); }
+.notif-reply { display: inline-flex; align-items: center; gap: 6px; justify-self: start; margin: 0 0 8px 54px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+.notif-reply:hover { color: var(--text); border-color: var(--accent); }
+.notif-reply .ic { width: 14px; height: 14px; }
+.notif-compose { display: flex; gap: 8px; padding: 0 10px 10px 54px; }
+.notif-compose input { flex: 1; min-width: 0; background: #10141f; border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px; color: var(--text); font-size: 13px; }
+.notif-compose input:focus { outline: none; border-color: var(--accent); }

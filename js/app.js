@@ -71,6 +71,7 @@
     logout: '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l-4-4 4-4M6 12h10"/>',
     mute: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="m17 9 4 6M21 9l-4 6"/>',
     phone: '<path d="M6.6 3.6 9 4.3a1.5 1.5 0 0 1 1 1.7l-.4 2a1.5 1.5 0 0 0 .4 1.3l3.7 3.7a1.5 1.5 0 0 0 1.3.4l2-.4a1.5 1.5 0 0 1 1.7 1l.7 2.4a1.5 1.5 0 0 1-1 1.9c-3.3 1-8.8-1.2-11.9-4.3S3.7 7.9 4.7 4.6a1.5 1.5 0 0 1 1.9-1z"/>',
+    broadcast: '<circle cx="12" cy="12" r="2.4"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>',
     sound: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 8.5a5 5 0 0 1 0 7M19.5 6a8.5 8.5 0 0 1 0 12"/>',
     star: '<path d="m12 3.2 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
     users: '<circle cx="9" cy="8" r="3.3"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5.4a3.3 3.3 0 0 1 0 6.4M18.5 20a6 6 0 0 0-2.4-4.7"/>',
@@ -122,6 +123,7 @@
     { key: "home", href: "#/", label: "nav_home", icon: "home" },
     { key: "search", href: "#/search", label: "nav_search", icon: "search" },
     { key: "reels", href: "#/reels", label: "nav_reels", icon: "reels" },
+    { key: "channels", href: "#/channels", label: "nav_channels", icon: "broadcast" },
     { key: "messages", href: "#/messages", label: "nav_messages", icon: "send", badge: "messages" },
     { key: "notifications", href: "#/notifications", label: "nav_notifications", icon: "bell", badge: "notifications" },
     { key: "create", label: "nav_create", icon: "plus" },
@@ -164,6 +166,7 @@
     let key = "home";
     if (hash.startsWith("#/search")) key = "search";
     else if (hash.startsWith("#/reels")) key = "reels";
+    else if (hash.startsWith("#/channels")) key = "channels";
     else if (hash.startsWith("#/messages")) key = "messages";
     else if (hash.startsWith("#/notifications")) key = "notifications";
     else if (hash === `#/u/${encodeURIComponent(me.username)}` || hash === "#/edit") key = "profile";
@@ -274,6 +277,8 @@
     [/^#\/messages\/g\/([^/]+)$/, (tk, id) => viewInbox(tk, null, id)],
     [/^#\/messages\/([^/]+)$/, viewInbox],
     [/^#\/notifications$/, viewNotifications],
+    [/^#\/channels$/, (tk) => viewChannels(tk, null)],
+    [/^#\/channels\/([^/]+)$/, viewChannels],
     [/^#\/u\/([^/]+)$/, viewProfile],
     [/^#\/p\/([^/]+)$/, viewPost],
     [/^#\/edit$/, viewEdit],
@@ -1556,31 +1561,209 @@
     };
   }
 
+  async function viewChannels(tk, channelId) {
+    if (channelId) return viewChannel(tk, channelId);
+    const list = await api.channels();
+    const row = (c) => `
+      <div class="chan-row">
+        <a class="chan-main" href="#/channels/${esc(c.id)}">
+          <span class="gavatar">${icon("broadcast")}</span>
+          <span class="user-meta"><strong>${esc(c.name)}</strong>
+            <span class="muted small">@${esc(c.owner.username)} · ${t("subscribers_count", { n: c.subscribers })}</span>
+            ${c.description ? `<span class="muted small">${esc(c.description)}</span>` : ""}</span>
+        </a>
+        ${c.isOwner
+          ? `<span class="pill">${t("channel_admin")}</span>`
+          : `<button class="btn ghost small" type="button" data-sub="${esc(c.id)}" data-on="${c.subscribed ? 1 : 0}">${c.subscribed ? t("unsubscribe") : t("subscribe")}</button>`}
+      </div>`;
+    const page = paint(tk, `
+      <div class="channels-page">
+        <header class="page-head"><h1 class="page-title">${t("channels")}</h1>
+          <button class="btn primary small" type="button" data-new-channel>${icon("plus")}${t("new_channel")}</button></header>
+        <p class="muted small">${t("channels_sub")}</p>
+        <div class="card list" id="chanList">${list.length ? list.map(row).join("") : emptyState(t("channel_empty"), t("channel_empty_text"))}</div>
+      </div>`, "narrow");
+    if (!page) return;
+
+    $$("[data-sub]", page).forEach((btn) => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          if (btn.dataset.on === "1") await api.unsubscribeChannel(btn.dataset.sub);
+          else await api.subscribeChannel(btn.dataset.sub);
+          route();
+        } catch (ex) { btn.disabled = false; toast(ex.message, "error"); }
+      };
+    });
+
+    $("[data-new-channel]", page).onclick = async () => {
+      const dlg = $("#listDialog");
+      const data = await new Promise((resolve) => {
+        let done = false;
+        dlg.innerHTML = `
+          <form class="dlg-form">
+            <div class="dlg-head"><h2>${t("new_channel")}</h2>
+              <button type="button" class="icon-btn" data-x aria-label="${t("close")}">${icon("close")}</button></div>
+            <div class="dlg-body stack">
+              <input class="input" name="name" maxlength="60" placeholder="${t("channel_name")}" aria-label="${t("channel_name")}">
+              <input class="input" name="desc" maxlength="300" placeholder="${t("channel_desc_ph")}" aria-label="${t("channel_desc_ph")}">
+              <div class="row"><button class="btn primary" type="submit">${t("create_channel")}</button></div>
+            </div>
+          </form>`;
+        const finish = (v) => { if (done) return; done = true; dlg.close(); resolve(v); };
+        dlg.onclose = () => finish(null);
+        $("[data-x]", dlg).onclick = () => finish(null);
+        $("form", dlg).onsubmit = (e) => {
+          e.preventDefault();
+          finish({ name: dlg.querySelector("input[name=name]").value.trim(), desc: dlg.querySelector("input[name=desc]").value.trim() });
+        };
+        dlg.showModal();
+      });
+      if (!data || !data.name) return;
+      try {
+        const c = await api.createChannel(data.name, data.desc);
+        toast(t("channel_created"));
+        go(`#/channels/${c.id}`);
+      } catch (ex) { toast(ex.message, "error"); }
+    };
+  }
+
+  async function viewChannel(tk, id) {
+    const c = await api.channel(id);
+    if (!c) { paint(tk, emptyState(t("channel_missing")), "narrow"); return; }
+    const posts = await api.channelPosts(id).catch(() => []);
+    const canRead = c.isOwner || c.subscribed;
+    api.markChannelNotificationsRead(id).catch(() => {});
+    const authorOf = (p) => p.author || c.owner;
+    const postHtml = (p) => {
+      const u = authorOf(p);
+      return `<article class="chan-post" data-pid="${esc(p.id)}">
+        <header class="row"><a class="user-chip" href="#/u/${encodeURIComponent(u.username)}">${avatar(u, "sm")}<strong>${esc(u.username)}</strong></a>
+          <span class="muted small">· ${timeAgo(p.created_at)}</span></header>
+        <p>${esc(p.body)}</p></article>`;
+    };
+    const page = paint(tk, `
+      <section class="card channel-page">
+        <header class="channel-head">
+          <a class="icon-btn" href="#/channels" aria-label="${t("back")}">${icon("back")}</a>
+          <span class="gavatar">${icon("broadcast")}</span>
+          <div class="user-meta"><strong>${esc(c.name)}</strong>
+            <span class="muted small">@${esc(c.owner.username)} · ${t("subscribers_count", { n: c.subscribers })}</span></div>
+          ${c.isOwner
+            ? `<span class="pill">${t("channel_admin")}</span>`
+            : `<button class="btn ${c.subscribed ? "ghost" : "primary"} small" type="button" data-channel-sub data-on="${c.subscribed ? 1 : 0}">${c.subscribed ? t("unsubscribe") : t("subscribe")}</button>`}
+        </header>
+        ${c.description ? `<p class="muted small">${esc(c.description)}</p>` : ""}
+        ${c.isOwner ? `<p class="muted small">${icon("broadcast")} ${t("channel_only_admin_note")}</p>` : ""}
+        <div id="chanPosts" class="chan-feed">
+          ${posts.length ? posts.map(postHtml).join("") : emptyState(t("channel_no_posts"), canRead ? t("channel_no_posts_text") : t("channel_join_to_read"))}
+        </div>
+        ${c.isOwner ? `<form class="chat-form" id="chanForm"><input name="body" maxlength="2000" placeholder="${t("channel_write_ph")}" autocomplete="off" aria-label="${t("publish")}"><button class="btn primary small" type="submit">${t("publish")}</button></form>` : ""}
+      </section>`, "narrow");
+    if (!page) return;
+
+    const sub = $("[data-channel-sub]", page);
+    if (sub) sub.onclick = async () => {
+      sub.disabled = true;
+      try {
+        if (sub.dataset.on === "1") await api.unsubscribeChannel(id);
+        else await api.subscribeChannel(id);
+        route();
+      } catch (ex) { sub.disabled = false; toast(ex.message, "error"); }
+    };
+
+    const feed = $("#chanPosts", page);
+    const form = $("#chanForm", page);
+    if (form) form.onsubmit = async (e) => {
+      e.preventDefault();
+      const input = form.elements.body;
+      const body = input.value.trim();
+      if (!body) return;
+      input.value = "";
+      try {
+        const p = await api.postToChannel(id, body);
+        $("#chanPosts .empty", page)?.remove();
+        feed.insertAdjacentHTML("beforeend", postHtml({ ...p, author: me }));
+        toast(t("channel_published"));
+      } catch (ex) { input.value = body; toast(ex.message, "error"); }
+    };
+
+    const unsubPosts = api.subscribeChannelPosts(id, (p) => {
+      if (!feed || feed.querySelector(`[data-pid="${CSS.escape(p.id)}"]`)) return;
+      $("#chanPosts .empty", page)?.remove();
+      feed.insertAdjacentHTML("beforeend", postHtml(p));
+    });
+    return () => { if (unsubPosts) unsubPosts(); };
+  }
+
   async function viewNotifications(tk) {
     const list = await api.notifications();
     const text = {
       follow: t("n_follow"), like: t("n_like"), comment: t("n_comment"),
       message: t("n_message"), group_message: t("n_group_message"),
       group_added: t("n_group_added"), group_call: t("n_group_call"),
+      channel_post: t("n_channel_post"),
     };
     const isGroup = (n) => n.type === "group_message" || n.type === "group_added" || n.type === "group_call";
     const hrefOf = (n) => {
       if (n.type === "message") return `#/messages/${encodeURIComponent(n.actor.id)}`;
       if (isGroup(n) && n.conversation_id) return `#/messages/g/${encodeURIComponent(n.conversation_id)}`;
+      if (n.type === "channel_post" && n.channel_id) return `#/channels/${encodeURIComponent(n.channel_id)}`;
       if (n.post_id) return `#/p/${esc(n.post_id)}`;
       return `#/u/${encodeURIComponent(n.actor.username)}`;
     };
+    const canReply = (n) => n.type === "message" || (n.type === "group_message" && Boolean(n.conversation_id));
     const page = paint(tk, `
       <h1 class="page-title">${t("nav_notifications")}</h1>
       ${list.length ? `<div class="card list">${list.map((n) => {
         const where = isGroup(n)
           ? `<strong>${esc(n.conversation ? n.conversation.title : t("a_group"))}</strong> `
-          : "";
-        return `<a class="notif ${n.read ? "" : "unread"}" href="${hrefOf(n)}">${avatar(n.actor, "md")}
+          : n.type === "channel_post"
+            ? `<strong>${esc(n.channel ? n.channel.name : t("a_channel"))}</strong> `
+            : "";
+        const item = `<a class="notif ${n.read ? "" : "unread"}" href="${hrefOf(n)}">${avatar(n.actor, "md")}
           <span><strong>${esc(n.actor.username)}</strong> ${text[n.type] || ""} ${where}<span class="muted small">${timeAgo(n.created_at)}</span></span>
           ${n.read ? "" : '<i class="dot"></i>'}</a>`;
+        if (!canReply(n)) return `<div class="notif-item">${item}</div>`;
+        return `<div class="notif-item" data-nid="${esc(n.id)}">${item}
+          <button class="notif-reply" type="button" data-reply="${esc(n.id)}" aria-expanded="false">${icon("comment")}<span>${t("notif_reply")}</span></button>
+          <form class="notif-compose" data-nform="${esc(n.id)}" hidden>
+            <input name="body" maxlength="2000" placeholder="${t("notif_reply_ph")}" autocomplete="off" aria-label="${t("notif_reply")}">
+            <button class="btn primary small" type="submit">${t("send")}</button>
+          </form></div>`;
       }).join("")}</div>` : emptyState(t("no_notifications"), t("no_notifications_text"))}`, "narrow");
     if (!page) return;
+
+    $$("[data-reply]", page).forEach((btn) => {
+      btn.onclick = () => {
+        const form = page.querySelector(`[data-nform="${CSS.escape(btn.dataset.reply)}"]`);
+        if (!form) return;
+        form.hidden = !form.hidden;
+        btn.setAttribute("aria-expanded", form.hidden ? "false" : "true");
+        if (!form.hidden) form.elements.body.focus();
+      };
+    });
+
+    $$("[data-nform]", page).forEach((form) => {
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const body = form.elements.body.value.trim();
+        if (!body) return;
+        const n = list.find((x) => x.id === form.dataset.nform);
+        if (!n) return;
+        try {
+          if (n.type === "message") await api.sendMessage(n.actor.id, body);
+          else await api.sendGroupMessage(n.conversation_id, body);
+          await api.markNotificationRead(n.id);
+          form.reset();
+          form.hidden = true;
+          page.querySelector(`[data-reply="${CSS.escape(n.id)}"]`)?.setAttribute("aria-expanded", "false");
+          toast(t("notif_reply_sent"));
+          refreshBadges();
+        } catch (ex) { toast(ex.message, "error"); }
+      };
+    });
+
     if (list.some((n) => !n.read)) {
       api.markNotificationsRead().then(refreshBadges).catch(() => {});
     }

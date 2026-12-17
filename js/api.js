@@ -586,7 +586,7 @@
       // ----- notificaciones -----
       async notifications() {
         return ok(await sb.from("notifications")
-          .select("id,type,post_id,conversation_id,created_at,read,actor:profiles!notifications_actor_id_fkey(id,username,avatar_url),conversation:conversations!notifications_conversation_id_fkey(id,title)")
+          .select("id,type,post_id,conversation_id,channel_id,created_at,read,actor:profiles!notifications_actor_id_fkey(id,username,avatar_url),conversation:conversations!notifications_conversation_id_fkey(id,title),channel:broadcast_channels!notifications_channel_id_fkey(id,name)")
           .eq("user_id", uid()).order("created_at", { ascending: false }).limit(50));
       },
       async markNotificationsRead() {
@@ -599,6 +599,72 @@
       async markGroupNotificationsRead(id) {
         await sb.from("notifications").update({ read: true })
           .eq("user_id", uid()).eq("read", false).eq("conversation_id", id);
+      },
+      async markNotificationRead(id) {
+        await sb.from("notifications").update({ read: true }).eq("id", id).eq("user_id", uid());
+      },
+      // ----- canales de difusión -----
+      async channels() {
+        const rows = ok(await sb.from("broadcast_channels")
+          .select("id,owner_id,name,description,created_at,owner:profiles!broadcast_channels_owner_id_fkey(id,username,avatar_url)")
+          .order("created_at", { ascending: false }).limit(40));
+        if (!rows.length) return [];
+        const mine = ok(await sb.from("broadcast_subscribers").select("channel_id").eq("user_id", uid()));
+        const set = new Set(mine.map((x) => x.channel_id));
+        return Promise.all(rows.map(async (c) => {
+          const r = await sb.rpc("channel_subscriber_count", { ch: c.id });
+          return { ...c, subscribed: set.has(c.id), isOwner: c.owner_id === uid(), subscribers: r.error ? 0 : Number(r.data) || 0 };
+        }));
+      },
+      async channel(id) {
+        const res = await sb.from("broadcast_channels")
+          .select("id,owner_id,name,description,created_at,owner:profiles!broadcast_channels_owner_id_fkey(id,username,avatar_url)")
+          .eq("id", id).maybeSingle();
+        if (res.error) throw new Error(translate(res.error.message));
+        if (!res.data) return null;
+        const mine = await sb.from("broadcast_subscribers").select("channel_id")
+          .eq("channel_id", id).eq("user_id", uid()).maybeSingle();
+        const count = await sb.rpc("channel_subscriber_count", { ch: id });
+        const isOwner = res.data.owner_id === uid();
+        return { ...res.data, isOwner, subscribed: Boolean(mine.data), subscribers: count.error ? 0 : Number(count.data) || 0 };
+      },
+      async createChannel(name, description) {
+        name = String(name || "").trim().slice(0, 60);
+        if (!name) throw new Error(T("e_channel_name"));
+        return ok(await sb.from("broadcast_channels")
+          .insert({ owner_id: uid(), name, description: String(description || "").trim().slice(0, 300) })
+          .select("id,owner_id,name,description,created_at").single());
+      },
+      async subscribeChannel(id) {
+        ok(await sb.from("broadcast_subscribers").insert({ channel_id: id, user_id: uid() }).select("channel_id").single());
+      },
+      async unsubscribeChannel(id) {
+        ok(await sb.from("broadcast_subscribers").delete().eq("channel_id", id).eq("user_id", uid()));
+      },
+      async channelPosts(id) {
+        const res = await sb.from("broadcast_posts")
+          .select("id,channel_id,author_id,body,created_at,author:profiles!broadcast_posts_author_id_fkey(id,username,avatar_url)")
+          .eq("channel_id", id).order("created_at").limit(200);
+        if (res.error) throw new Error(translate(res.error.message));
+        return res.data || [];
+      },
+      async postToChannel(id, body) {
+        body = String(body || "").trim().slice(0, 2000);
+        if (!body) throw new Error(T("e_write_message"));
+        return ok(await sb.from("broadcast_posts")
+          .insert({ channel_id: id, author_id: uid(), body }).select("id,channel_id,author_id,body,created_at").single());
+      },
+      subscribeChannelPosts(channelId, cb) {
+        const ch = sb.channel("chan-" + channelId)
+          .on("postgres_changes",
+            { event: "INSERT", schema: "public", table: "broadcast_posts", filter: `channel_id=eq.${channelId}` },
+            (payload) => cb(payload.new))
+          .subscribe();
+        return () => sb.removeChannel(ch);
+      },
+      async markChannelNotificationsRead(id) {
+        await sb.from("notifications").update({ read: true })
+          .eq("user_id", uid()).eq("read", false).eq("channel_id", id);
       },
       subscribeNotifications(cb) {
         const ch = sb.channel("ntf-" + uid())
@@ -805,7 +871,7 @@
     const followingIds = (id = uid()) => s.follows.filter((f) => f.follower_id === id).map((f) => f.following_id);
 
     // Estado nuevo para historias con audiencia (compatible con datos previos).
-    for (const k of ["closeFriends", "storyViews", "storyReactions", "storyAudience", "highlights", "highlightItems", "conversations", "conversationMembers", "calls", "callSignals"]) {
+    for (const k of ["closeFriends", "storyViews", "storyReactions", "storyAudience", "highlights", "highlightItems", "conversations", "conversationMembers", "calls", "callSignals", "channels", "channelSubscribers", "channelPosts"]) {
       if (!Array.isArray(s[k])) s[k] = [];
     }
     const canSeeStory = (st) => {
@@ -820,9 +886,9 @@
       return true;
     };
     const isFollowing = (id) => s.follows.some((f) => f.follower_id === uid() && f.following_id === id);
-    const notify = (to, type, post_id = null, conversation_id = null) => {
+    const notify = (to, type, post_id = null, conversation_id = null, channel_id = null) => {
       if (to === me) return;
-      s.notifications.push({ id: uuid(), user_id: to, actor_id: me, type, post_id, conversation_id, created_at: now(), read: false });
+      s.notifications.push({ id: uuid(), user_id: to, actor_id: me, type, post_id, conversation_id, channel_id, created_at: now(), read: false });
     };
 
     // Grupos (chats de más de dos personas).
@@ -1234,7 +1300,81 @@
 
       async notifications() {
         return s.notifications.filter((n) => n.user_id === uid()).sort(byNew).slice(0, 50)
-          .map((n) => ({ ...n, actor: author(n.actor_id), conversation: n.conversation_id ? groupById(n.conversation_id) : null }));
+          .map((n) => ({
+            ...n, actor: author(n.actor_id),
+            conversation: n.conversation_id ? groupById(n.conversation_id) : null,
+            channel: n.channel_id ? (s.channels.find((c) => c.id === n.channel_id) || null) : null,
+          }));
+      },
+      async markNotificationRead(id) {
+        const n = s.notifications.find((x) => x.id === id && x.user_id === uid());
+        if (n && !n.read) { n.read = true; await save(); }
+      },
+
+      // ----- canales de difusión -----
+      async channels() {
+        return s.channels.slice().sort(byNew).map((c) => ({
+          ...c, owner: pub(findUser(c.owner_id)),
+          subscribed: s.channelSubscribers.some((x) => x.channel_id === c.id && x.user_id === uid()),
+          isOwner: c.owner_id === uid(),
+          subscribers: s.channelSubscribers.filter((x) => x.channel_id === c.id).length,
+        }));
+      },
+      async channel(id) {
+        const c = s.channels.find((x) => x.id === id);
+        if (!c) return null;
+        return {
+          ...c, owner: pub(findUser(c.owner_id)),
+          subscribed: s.channelSubscribers.some((x) => x.channel_id === id && x.user_id === uid()),
+          isOwner: c.owner_id === uid(),
+          subscribers: s.channelSubscribers.filter((x) => x.channel_id === id).length,
+        };
+      },
+      async createChannel(name, description) {
+        name = String(name || "").trim().slice(0, 60);
+        if (!name) throw new Error(T("e_channel_name"));
+        const c = { id: uuid(), owner_id: uid(), name, description: String(description || "").trim().slice(0, 300), created_at: now() };
+        s.channels.push(c);
+        await save();
+        return c;
+      },
+      async subscribeChannel(id) {
+        if (!s.channels.some((c) => c.id === id)) throw new Error(T("channel_missing"));
+        if (!s.channelSubscribers.some((x) => x.channel_id === id && x.user_id === uid())) {
+          s.channelSubscribers.push({ channel_id: id, user_id: uid(), subscribed_at: now() });
+          await save();
+        }
+      },
+      async unsubscribeChannel(id) {
+        s.channelSubscribers = s.channelSubscribers.filter((x) => !(x.channel_id === id && x.user_id === uid()));
+        await save();
+      },
+      async channelPosts(id) {
+        const c = s.channels.find((x) => x.id === id);
+        if (!c) return [];
+        const canRead = c.owner_id === uid() || s.channelSubscribers.some((x) => x.channel_id === id && x.user_id === uid());
+        if (!canRead) return [];
+        return s.channelPosts.filter((x) => x.channel_id === id).sort(byOld).map((x) => ({ ...x, author: author(x.author_id) }));
+      },
+      async postToChannel(id, body) {
+        body = String(body || "").trim().slice(0, 2000);
+        if (!body) throw new Error(T("e_write_message"));
+        const c = s.channels.find((x) => x.id === id);
+        if (!c) throw new Error(T("channel_missing"));
+        if (c.owner_id !== uid()) throw new Error(T("e_channel_owner"));
+        const post = { id: uuid(), channel_id: id, author_id: uid(), body, created_at: now() };
+        s.channelPosts.push(post);
+        for (const sub of s.channelSubscribers.filter((x) => x.channel_id === id)) notify(sub.user_id, "channel_post", null, null, id);
+        await save();
+        return post;
+      },
+      subscribeChannelPosts() { return () => {}; },
+      async markChannelNotificationsRead(id) {
+        let changed = false;
+        for (const n of s.notifications) {
+          if (n.user_id === uid() && !n.read && n.channel_id === id) { n.read = true; changed = true; }
+        }
+        if (changed) await save();
       },
       async markMessageNotificationsRead(otherId) {
         let changed = false;

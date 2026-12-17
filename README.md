@@ -44,6 +44,7 @@ Hay que aplicar los archivos de `supabase/migrations` en orden. Ninguno borra da
 10. [`2026121610_conversation_read_state.sql`](supabase/migrations/2026121610_conversation_read_state.sql) añade `conversation_members.last_read_at` para contar no leídos por grupo, con política para que cada persona actualice solo su propia fila y permiso de escritura solo sobre esa columna.
 11. [`2026121611_group_unread_count.sql`](supabase/migrations/2026121611_group_unread_count.sql) crea `group_unread_count()`, que devuelve cuántos mensajes de grupo sin leer tiene quien llama, sin exponer los datos de otros grupos.
 12. [`2026121612_notifications_center_calls.sql`](supabase/migrations/2026121612_notifications_center_calls.sql) amplía `notifications` con los avisos de mensaje directo, mensaje de grupo, alta en un grupo y llamada de grupo, y crea `group_calls` y `group_call_signals` para señalizar las llamadas. Solo los miembros del grupo pueden leer y escribir sus señales.
+13. [`2026121613_broadcast_channels.sql`](supabase/migrations/2026121613_broadcast_channels.sql) crea los canales de difusión: `broadcast_channels` (nombre, descripción y propietario), `broadcast_subscribers` y `broadcast_posts`. Solo el propietario publica; solo sus suscriptores leen las publicaciones, y el aviso `channel_post` llega a los suscriptores.
 
 ```bash
 # con la CLI de Supabase, desde la raíz del repositorio
@@ -85,6 +86,18 @@ mensajes directos, mensajes de grupo, altas en un grupo y llamadas de grupo. Cad
 aviso dice quién lo hizo y, cuando es de un grupo, en qué grupo; al pulsarlo lleva
 al chat o al grupo correspondiente. El icono de Notificaciones se actualiza solo
 cuando llega un aviso, y abrir un chat marca como leídos sus avisos.
+
+## Canales de difusión
+
+Cada canal tiene un administrador —quien lo crea— y sus suscriptores. El
+administrador publica avisos; los suscriptores los leen y reciben un aviso en el
+centro de notificaciones que lleva al canal. Quien no está suscrito ve el nombre, la
+descripción y el número de suscriptores, pero no las publicaciones: la restricción
+está en las políticas RLS de `broadcast_posts`, no solo en la interfaz, así que pedir
+las publicaciones por la API tampoco las devuelve. Tampoco puede publicar: el alta
+exige `is_channel_owner`, y la base rechaza el intento aunque se llame a la API
+directamente. Abrir un canal marca como leídos sus avisos y las publicaciones nuevas
+llegan en tiempo real a los suscriptores.
 
 ## Llamadas de grupo
 
@@ -150,4 +163,4 @@ La clave `anon` es pública por diseño: la seguridad la garantizan las reglas R
 
 ## Estado
 
-Versión 0.7 — historias con editor, audiencias, Cerca de amigos, destacados y archivo, catálogo de música con licencia, chats de grupo con miembros, no leídos y tiempo real, centro de notificaciones unificado y llamadas de grupo con WebRTC. Pendiente: canales de difusión.
+Versión 0.8 — historias con editor, audiencias, Cerca de amigos, destacados y archivo, catálogo de música con licencia, chats de grupo con miembros, no leídos y tiempo real, centro de notificaciones unificado con respuesta rápida, llamadas de grupo con WebRTC y canales de difusión con suscriptores y publicaciones solo para administradores.
