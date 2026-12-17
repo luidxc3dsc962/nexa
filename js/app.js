@@ -71,6 +71,18 @@
     logout: '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l-4-4 4-4M6 12h10"/>',
     mute: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="m17 9 4 6M21 9l-4 6"/>',
     sound: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 8.5a5 5 0 0 1 0 7M19.5 6a8.5 8.5 0 0 1 0 12"/>',
+    star: '<path d="m12 3.2 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
+    users: '<circle cx="9" cy="8" r="3.3"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5.4a3.3 3.3 0 0 1 0 6.4M18.5 20a6 6 0 0 0-2.4-4.7"/>',
+    text: '<path d="M4 6h16M12 6v13M8.5 19h7"/>',
+    sticker: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.6 4.6 0 0 0 7 0"/><circle cx="9" cy="9.6" r=".9"/><circle cx="15" cy="9.6" r=".9"/>',
+    pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m14 6 4 4"/>',
+    rotate: '<path d="M20 11a8 8 0 1 0-2.4 5.7"/><path d="M20 4v7h-7"/>',
+    undo: '<path d="M9 7 4 12l5 5"/><path d="M4 12h9a6 6 0 0 1 6 6"/>',
+    redo: '<path d="m15 7 5 5-5 5"/><path d="M20 12h-9a6 6 0 0 0-6 6"/>',
+    eye: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/>',
+    check: '<path d="m4 12 5 5 11-11"/>',
+    camera: '<path d="M3 8h3l2-3h8l2 3h3v12H3z"/><circle cx="12" cy="13" r="3.5"/>',
+    archive: '<path d="M3 7h6l2 2h10v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
   };
   const icon = (name, cls = "") => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
 
@@ -254,6 +266,8 @@
     [/^#\/u\/([^/]+)$/, viewProfile],
     [/^#\/p\/([^/]+)$/, viewPost],
     [/^#\/edit$/, viewEdit],
+    [/^#\/close-friends$/, viewCloseFriends],
+    [/^#\/archive$/, viewArchive],
   ];
 
   async function route() {
@@ -398,6 +412,11 @@
   }
 
   // ---------------------------------------------------------------- stories
+  const REACTIONS = ["❤️", "🔥", "😂", "😮", "😢", "👏"];
+  const EMOJIS = ["😀", "😍", "🔥", "💜", "✨", "🌙", "🎉", "🙌", "💯", "🥳", "🌈", "☀️", "🦋", "🍕", "🎧", "⚡", "💫", "🫶"];
+  const TEXT_COLORS = ["#ffffff", "#0a0c14", "#8b7cff", "#4b8fff", "#54d69b", "#ffd166", "#ff4d6d", "#34d1e0"];
+  const AUD_KEY = { public: "aud_public", followers: "aud_followers", close_friends: "aud_close_friends", custom: "aud_custom" };
+
   function getSeen() {
     try { return new Set(JSON.parse(localStorage.getItem("nexa-seen-stories") || "[]")); }
     catch { return new Set(); }
@@ -408,14 +427,44 @@
     localStorage.setItem("nexa-seen-stories", JSON.stringify([...seen].slice(-500)));
   }
 
+  const storySrc = (s) => (s && (s.src || s.media_url)) || "";
+  const isCf = (s) => !!s && s.audience === "close_friends";
+  const groupHasCf = (g) => (g.stories || []).some(isCf);
+
+  function audBadge(a) {
+    if (!a || a === "public" || a === "followers") return "";
+    return `<span class="aud-badge ${a === "close_friends" ? "cf" : ""}">${icon(a === "close_friends" ? "star" : "users")}${esc(t(AUD_KEY[a]))}</span>`;
+  }
+
+  // Capas del editor: texto, emoji o imágenes (dibujos, stickers).
+  function overlayHtml(list) {
+    if (!Array.isArray(list) || !list.length) return "";
+    return list.map((o, i) => {
+      const z = Number(o.z) || i + 1;
+      const tr = `translate(-50%,-50%) rotate(${Number(o.rot) || 0}deg) scale(${Number(o.scale) || 1})`;
+      const pos = `left:${Number(o.x) || 50}%;top:${Number(o.y) || 50}%;z-index:${z};transform:${tr};`;
+      if (o.type === "image") {
+        return `<img class="ov ov-img" alt="" src="${esc(o.src)}" style="${pos}width:${Number(o.w) || 100}%">`;
+      }
+      const size = Number(o.size) || 110;
+      return `<span class="ov ov-text" style="${pos}width:max-content;max-width:92cqw;color:${esc(o.color || "#fff")};font-size:${(size / 19.2).toFixed(2)}cqh;text-shadow:0 2px 14px rgba(0,0,0,.5)">${esc(o.text)}</span>`;
+    }).join("");
+  }
+
+  function musicChip(m) {
+    if (!m) return "";
+    return `<div class="music-chip">${icon("music")}<span class="mc-meta"><strong>${esc(m.title || "")}</strong><span>${esc(m.artist || "")}</span></span></div>`;
+  }
+
   function storyBar(groups) {
     const seen = getSeen();
     const mine = groups.find((g) => g.user.id === me.id);
     const items = groups.map((g, i) => {
       const allSeen = g.stories.every((s) => seen.has(s.id));
+      const cf = groupHasCf(g);
       const label = g.user.id === me.id ? t("your_story") : g.user.username;
-      return `<button class="story ${allSeen ? "seen" : ""}" data-story="${i}" aria-label="${esc(t("view_story", { u: g.user.username }))}">
-        <span class="ring">${avatar(g.user, "story")}</span><span class="story-name">${esc(label)}</span></button>`;
+      return `<button class="story ${allSeen ? "seen" : ""} ${cf ? "cf" : ""}" data-story="${i}" aria-label="${esc(t("view_story", { u: g.user.username }))}">
+        <span class="ring ${cf ? "cf" : ""}">${avatar(g.user, "story")}</span><span class="story-name">${esc(label)}</span>${cf ? '<i class="cf-dot" aria-hidden="true"></i>' : ""}</button>`;
     });
     if (!mine) {
       items.unshift(`<button class="story add" data-create="story" aria-label="${t("create_story")}">
@@ -432,79 +481,728 @@
     });
   }
 
-  function openStories(groups, gi) {
+  // ------------------------------------------------------------ visor de historias
+  function openStories(groups, gi, opts = {}) {
     const dlg = $("#storyDialog");
     let si = 0;
     let timer = null;
+    let audio = null;
+    let muted = false;
+    let paused = false;
+    let endAt = 0;
+    let remain = 0;
 
-    function stop() {
-      clearTimeout(timer);
+    const cur = () => (groups[gi] && groups[gi].stories[si]) || null;
+
+    function clearTimer() { clearTimeout(timer); timer = null; }
+    function stopMedia() {
       const v = $("video", dlg);
       if (v) v.pause();
+      if (audio) { try { audio.pause(); } catch (e) { /* nada */ } audio = null; }
     }
     function close() {
-      stop();
+      clearTimer();
+      stopMedia();
       if (dlg.open) dlg.close();
     }
-    function next() { si++; show(); }
+    function schedule(ms) {
+      clearTimer();
+      remain = ms;
+      endAt = Date.now() + ms;
+      timer = setTimeout(next, ms);
+    }
+    function pause() {
+      if (paused) return;
+      paused = true;
+      if (timer) { clearTimer(); remain = Math.max(400, endAt - Date.now()); }
+      const v = $("video", dlg);
+      if (v) v.pause();
+      if (audio) audio.pause();
+      $(".story-stage", dlg)?.classList.add("paused");
+    }
+    function resume() {
+      if (!paused) return;
+      paused = false;
+      const v = $("video", dlg);
+      if (v) v.play().catch(() => {});
+      if (audio) audio.play().catch(() => {});
+      $(".story-stage", dlg)?.classList.remove("paused");
+      if (timer) schedule(remain || 5000);
+    }
+    function next() {
+      const g = groups[gi];
+      if (!g) return close();
+      if (si < g.stories.length - 1) { si++; return show(); }
+      if (gi < groups.length - 1) { gi++; si = 0; return show(); }
+      return close();
+    }
     function prev() {
       if (si > 0) si--;
       else if (gi > 0) { gi--; si = groups[gi].stories.length - 1; }
+      else si = 0;
       show();
     }
+
     function show() {
-      stop();
+      clearTimer();
+      stopMedia();
+      paused = false;
       const g = groups[gi];
-      if (!g) return close();
+      if (!g || !g.stories.length) return close();
+      if (si >= g.stories.length) return next();
       const st = g.stories[si];
-      if (!st) { gi++; si = 0; return show(); }
-      markSeen(st.id);
+      if (!st) return close();
       const own = g.user.id === me.id;
+      if (!own) { markSeen(st.id); api.markStoryView(st.id).catch(() => {}); }
+      const src = storySrc(st);
+      const cf = isCf(st);
       dlg.innerHTML = `
-        <div class="story-frame">
-          <div class="story-bars">${g.stories.map((_, i) => `<span class="${i < si ? "done" : ""}"><i class="${i === si ? "run" : ""}"></i></span>`).join("")}</div>
+        <div class="story-frame ${cf ? "cf" : ""}">
+          <div class="story-bars">${g.stories.map((_, i) =>
+            `<span class="${i < si ? "done" : ""}"><i class="${i === si ? "run" : ""}"></i></span>`).join("")}</div>
           <header class="story-head">
-            <a class="user-chip" href="#/u/${encodeURIComponent(g.user.username)}" data-close>${avatar(g.user, "sm")}<strong>${esc(g.user.username)}</strong></a>
-            <span class="small">${timeAgo(st.created_at)}</span>
-            ${own ? `<button class="icon-btn push" type="button" data-add aria-label="${t("add_story")}">${icon("plus")}</button>` : ""}
-            <button class="icon-btn ${own ? "" : "push"}" type="button" data-close aria-label="${t("close")}">${icon("close")}</button>
+            <span class="ring sm ${cf ? "cf" : ""}">${avatar(g.user, "sm")}</span>
+            <span class="story-who"><strong>${esc(g.user.username)}</strong><span class="small muted">${timeAgo(st.created_at)}</span></span>
+            ${cf ? `<span class="aud-badge cf">${icon("star")}${esc(t("aud_close_friends"))}</span>` : ""}
+            ${st.music ? `<button class="icon-btn" type="button" data-snd aria-label="${t("sound_off")}">${icon(muted ? "mute" : "sound")}</button>` : ""}
+            <button class="icon-btn push" type="button" data-close aria-label="${t("close")}">${icon("close")}</button>
           </header>
-          ${st.media_type === "video"
-            ? `<video class="story-media" src="${esc(st.media_url)}" autoplay playsinline></video>`
-            : `<img class="story-media" src="${esc(st.media_url)}" alt="${esc(t("story_by", { u: g.user.username }))}">`}
+          <div class="story-stage" id="stage" ${cf ? 'data-cf="1"' : ""}>
+            ${!src
+              ? `<div class="story-fail"><strong>${t("story_unavailable")}</strong><span class="muted small">${t("story_unavailable_text")}</span></div>`
+              : st.media_type === "video"
+                ? `<video class="story-media" src="${esc(src)}" autoplay playsinline ${muted ? "muted" : ""}></video>`
+                : `<img class="story-media" src="${esc(src)}" alt="${esc(t("story_by", { u: g.user.username }))}">`}
+            <div class="story-ovs">${overlayHtml(st.overlays)}</div>
+            ${musicChip(st.music)}
+            ${cf ? `<span class="cf-watermark">${icon("star")}${esc(t("aud_close_friends"))}</span>` : ""}
+          </div>
           <button class="story-nav prev" type="button" aria-label="${t("prev")}"></button>
           <button class="story-nav next" type="button" aria-label="${t("next")}"></button>
+          <footer class="story-foot">
+            ${own ? `
+              <div class="story-owner">
+                <button class="btn small ghost" type="button" data-views>${icon("eye")}<span>${t("view_story_views")}</span></button>
+                <button class="btn small ghost" type="button" data-hl>${icon("star")}<span>${t("add_highlight")}</span></button>
+                <button class="btn small ghost" type="button" data-del aria-label="${t("delete_story")}">${icon("trash")}</button>
+              </div>` : `
+              <div class="story-reacts">${REACTIONS.map((r) =>
+                `<button type="button" data-react="${r}" aria-label="${esc(r)}">${r}</button>`).join("")}</div>
+              <form class="story-reply" data-reply>
+                <input name="body" maxlength="500" placeholder="${t("reply_ph", { u: g.user.username })}" autocomplete="off" aria-label="${t("reply")}">
+                <button class="btn primary small" type="submit">${t("send")}</button>
+              </form>`}
+          </footer>
         </div>`;
+
       const bar = $(".run", dlg);
-      if (st.media_type === "video") {
+      if (st.media_type === "video" && src) {
         const v = $("video", dlg);
-        bar.style.animationDuration = "15s";
-        v.onloadedmetadata = () => {
-          if (isFinite(v.duration)) {
-            bar.style.animation = "none";
-            void bar.offsetWidth;
-            bar.style.animation = "";
-            bar.style.animationDuration = `${v.duration}s`;
-          }
-        };
-        v.onended = next;
-        v.onerror = () => { timer = setTimeout(next, 3000); };
-      } else {
+        if (bar) bar.style.animationDuration = "15s";
+        if (v) {
+          v.muted = muted;
+          v.onloadedmetadata = () => {
+            if (isFinite(v.duration) && bar) {
+              bar.style.animation = "none";
+              void bar.offsetWidth;
+              bar.style.animation = "";
+              bar.style.animationDuration = `${v.duration}s`;
+            }
+          };
+          v.onended = next;
+          v.onerror = () => { if (!own) schedule(4000); };
+          v.play().catch(() => {});
+        }
+      } else if (bar) {
         bar.style.animationDuration = "5s";
-        timer = setTimeout(next, 5000);
+        schedule(5000);
       }
-      $(".prev", dlg).onclick = prev;
-      $(".next", dlg).onclick = next;
+
+      if (st.music && st.music.preview_url) {
+        try {
+          audio = new Audio(st.music.preview_url);
+          audio.loop = true;
+          audio.muted = muted;
+          if (st.music.start_seconds) audio.currentTime = Number(st.music.start_seconds) || 0;
+          audio.play().catch(() => {});
+        } catch (e) { audio = null; }
+      }
+
+      const stage = $("#stage", dlg);
+      if (stage) {
+        stage.addEventListener("pointerdown", (e) => {
+          if (e.target.closest("[data-react]")) return;
+          pause();
+        });
+        stage.addEventListener("pointerup", () => resume());
+        stage.addEventListener("pointercancel", () => resume());
+      }
+
+      $(".prev", dlg).onclick = (e) => { e.stopPropagation(); prev(); };
+      $(".next", dlg).onclick = (e) => { e.stopPropagation(); next(); };
       $$("[data-close]", dlg).forEach((b) => { b.onclick = close; });
-      const add = $("[data-add]", dlg);
-      if (add) add.onclick = () => { close(); openCreate("story"); };
+
+      const snd = $("[data-snd]", dlg);
+      if (snd) {
+        snd.onclick = () => {
+          muted = !muted;
+          const v = $("video", dlg);
+          if (v) v.muted = muted;
+          if (audio) audio.muted = muted;
+          snd.innerHTML = icon(muted ? "mute" : "sound");
+          snd.setAttribute("aria-label", muted ? t("sound_on") : t("sound_off"));
+        };
+      }
+
+      const reply = $("[data-reply]", dlg);
+      if (reply) {
+        reply.onsubmit = async (e) => {
+          e.preventDefault();
+          const input = reply.elements.body;
+          const body = input.value.trim();
+          if (!body) return;
+          input.value = "";
+          try {
+            await api.sendMessage(g.user.id, body);
+            toast(t("reply_sent", { u: g.user.username }));
+          } catch (ex) { toast(ex.message, "error"); }
+        };
+      }
+
+      $$("[data-react]", dlg).forEach((b) => {
+        b.onclick = async () => {
+          try { await api.reactStory(st.id, b.dataset.react); toast(`${b.dataset.react} ${t("react_sent")}`); }
+          catch (ex) { toast(ex.message, "error"); }
+        };
+      });
+
+      const viewsBtn = $("[data-views]", dlg);
+      if (viewsBtn) {
+        viewsBtn.onclick = () => openUserList(t("story_viewers"), () => api.storyViewers(st.id));
+      }
+      const hl = $("[data-hl]", dlg);
+      if (hl) {
+        hl.onclick = async () => {
+          const title = await askText(t("highlight_title"), t("highlight"), t("highlight"));
+          if (!title) return;
+          try {
+            await api.createHighlight({ title, storyIds: [st.id] });
+            toast(t("highlight_saved"));
+          } catch (ex) { toast(ex.message, "error"); }
+        };
+      }
+      const del = $("[data-del]", dlg);
+      if (del) {
+        del.onclick = async () => {
+          if (!confirm(t("confirm_delete_story"))) return;
+          try {
+            await api.deleteStory(st.id);
+            g.stories.splice(si, 1);
+            toast(t("story_deleted"));
+            if (!g.stories.length) {
+              groups.splice(gi, 1);
+              if (!groups.length) return close();
+              si = 0;
+              if (gi >= groups.length) gi = groups.length - 1;
+            } else if (si >= g.stories.length) si = g.stories.length - 1;
+            show();
+          } catch (ex) { toast(ex.message, "error"); }
+        };
+      }
     }
 
-    dlg.onclose = () => { stop(); dlg.innerHTML = ""; refreshStoryRings(); };
+    dlg.onclose = () => { clearTimer(); stopMedia(); dlg.innerHTML = ""; refreshStoryRings(); };
     dlg.showModal();
     show();
   }
 
+  // ------------------------------------------------------------ editor de historias
+  function askText(title, value = "", placeholder = "") {
+    const dlg = $("#listDialog");
+    return new Promise((resolve) => {
+      let done = false;
+      dlg.innerHTML = `
+        <form class="dlg-form">
+          <div class="dlg-head"><h2>${esc(title)}</h2>
+            <button type="button" class="icon-btn" data-x aria-label="${t("close")}">${icon("close")}</button></div>
+          <div class="dlg-body stack">
+            <input name="v" class="input" maxlength="40" value="${esc(value)}" placeholder="${esc(placeholder)}" aria-label="${esc(title)}">
+            <div class="row"><button class="btn primary" type="submit">${t("save")}</button></div>
+          </div>
+        </form>`;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        dlg.close();
+        resolve(v);
+      };
+      dlg.onclose = () => finish(null);
+      $("[data-x]", dlg).onclick = () => finish(null);
+      $("form", dlg).onsubmit = (e) => { e.preventDefault(); finish($("input", dlg).value.trim()); };
+      dlg.showModal();
+      setTimeout(() => $("input", dlg)?.focus(), 40);
+    });
+  }
+
+  function openMusicPicker(cb) {
+    const dlg = $("#listDialog");
+    dlg.innerHTML = `
+      <div class="dlg-head"><h2>${t("music_pick")}</h2>
+        <button type="button" class="icon-btn" data-x aria-label="${t("close")}">${icon("close")}</button></div>
+      <div class="dlg-body">
+        <label class="search-box small">${icon("search")}<input type="search" id="mq" placeholder="${t("music_search")}" aria-label="${t("music_search")}"></label>
+        <div id="mres" class="list"></div>
+      </div>`;
+    $("[data-x]", dlg).onclick = () => dlg.close();
+    const box = $("#mres", dlg);
+    const draw = (rows) => {
+      if (!rows.length) {
+        box.innerHTML = `<div class="empty small"><p class="muted">${t("music_empty")}</p><p class="muted small">${t("music_empty_text")}</p></div>`;
+        return;
+      }
+      box.innerHTML = rows.map((m, i) => `
+        <button class="song-row" type="button" data-song="${i}">
+          ${m.artwork_url ? `<img class="song-art" src="${esc(m.artwork_url)}" alt="">` : `<span class="song-art">${icon("music")}</span>`}
+          <span class="song-meta"><strong>${esc(m.title)}</strong><span class="muted small">${esc(m.artist)}</span></span>
+          ${m.license ? `<span class="pill">${esc(m.license)}</span>` : ""}
+        </button>`).join("");
+      $$("[data-song]", box).forEach((b) => {
+        b.onclick = () => {
+          const m = rows[Number(b.dataset.song)];
+          dlg.close();
+          cb({
+            provider: m.provider, provider_track_id: m.provider_track_id, title: m.title, artist: m.artist,
+            artwork_url: m.artwork_url || "", preview_url: m.preview_url || "",
+            start_seconds: Number(m.start_seconds) || 0, duration_seconds: m.duration_seconds || null,
+            license: m.license || "", territories: m.territories || [], lyrics: m.lyrics || null,
+          });
+        };
+      });
+    };
+    let timer = null;
+    $("#mq", dlg).addEventListener("input", (e) => {
+      clearTimeout(timer);
+      const q = e.target.value.trim();
+      timer = setTimeout(async () => {
+        try { draw(await api.musicSearch(q)); } catch (err) { box.innerHTML = `<p class="form-error">${esc(err.message)}</p>`; }
+      }, 220);
+    });
+    dlg.showModal();
+    api.musicSearch("").then(draw).catch((e) => {
+      box.innerHTML = `<p class="form-error">${esc(e.message)}</p>`;
+    });
+  }
+
+  function openStoryEditor(presetFile) {
+    const dlg = $("#editorDialog");
+    let file = presetFile || null;
+    let mediaType = file ? (file.type.startsWith("video/") ? "video" : "image") : null;
+    let overlays = [];
+    let sel = -1;
+    let hist = [];
+    let future = [];
+    let rot = 0;
+    let music = null;
+    let zTop = 0;
+    let audience = "followers";
+    let customIds = new Set();
+    let previewUrl = null;
+    let drawing = false;
+    let stageEl = null;
+
+    dlg.innerHTML = `
+      <div class="ed">
+        <header class="ed-head">
+          <button type="button" class="icon-btn" data-x aria-label="${t("close")}">${icon("close")}</button>
+          <strong class="ed-title">${t("story_editor")}</strong>
+          <span class="row ed-actions">
+            <button type="button" class="icon-btn" data-undo aria-label="${t("undo")}" disabled>${icon("undo")}</button>
+            <button type="button" class="icon-btn" data-redo aria-label="${t("redo")}" disabled>${icon("redo")}</button>
+            <button type="button" class="btn primary small" data-go disabled>${t("next")}</button>
+          </span>
+        </header>
+        <div class="ed-stage" id="edStage">
+          <div class="ed-media" id="edMedia"></div>
+          <div class="ed-ovs" id="edOvs"></div>
+          <canvas class="ed-canvas" id="edCanvas" hidden></canvas>
+          <label class="ed-empty" id="edEmpty">
+            ${icon("camera", "big")}<strong>${t("choose_media")}</strong>
+            <span class="muted small">${t("hint_story")}</span>
+            <input type="file" accept="image/*,video/*" id="edFile" hidden>
+          </label>
+        </div>
+        <div class="ed-toolbar" id="edTools" hidden>
+          <button type="button" data-tool="text">${icon("text")}<span>${t("add_text")}</span></button>
+          <button type="button" data-tool="emoji">${icon("sticker")}<span>${t("sticker")}</span></button>
+          <button type="button" data-tool="draw">${icon("pen")}<span>${t("draw")}</span></button>
+          <button type="button" data-tool="music">${icon("music")}<span>${t("music")}</span></button>
+          <button type="button" data-tool="rotate">${icon("rotate")}<span>${t("rotate")}</span></button>
+        </div>
+        <div class="ed-textbar" id="edTextbar" hidden>
+          <input class="input" id="edTextInput" maxlength="120" placeholder="${t("text_ph")}" aria-label="${t("add_text")}">
+          <div class="swatches">${TEXT_COLORS.map((c) => `<button type="button" class="swatch" data-color="${c}" style="background:${c}" aria-label="${c}"></button>`).join("")}</div>
+          <button type="button" class="btn small" data-textdone>${t("done")}</button>
+        </div>
+        <div class="ed-emojis" id="edEmojis" hidden>${EMOJIS.map((e) => `<button type="button" data-emoji="${e}" aria-label="${e}">${e}</button>`).join("")}</div>
+      </div>
+      <div class="ed-publish" id="edPub" hidden>
+        <header class="ed-head">
+          <button type="button" class="icon-btn" data-pubBack aria-label="${t("back")}">${icon("back")}</button>
+          <strong class="ed-title">${t("share_story")}</strong>
+        </header>
+        <div class="ed-pub-body">
+          <p class="muted small">${t("story_audience")}</p>
+          <div class="aud-list" id="audList">
+            <button type="button" class="aud-opt" data-a="followers">
+              <span class="aud-ico">${icon("users")}</span>
+              <span class="aud-txt"><strong>${t("aud_followers")}</strong><em>${t("aud_followers_sub")}</em></span>
+            </button>
+            <button type="button" class="aud-opt cf" data-a="close_friends">
+              <span class="aud-ico">${icon("star")}</span>
+              <span class="aud-txt"><strong>${t("aud_close_friends")}</strong><em>${t("aud_close_friends_sub")}</em></span>
+            </button>
+            <button type="button" class="aud-opt" data-a="custom">
+              <span class="aud-ico">${icon("user")}</span>
+              <span class="aud-txt"><strong>${t("aud_custom")}</strong><em>${t("aud_custom_sub")}</em></span>
+            </button>
+          </div>
+          <div class="ed-custom" id="audCustom" hidden>
+            <label class="search-box small">${icon("search")}<input type="search" id="audQ" placeholder="${t("search_person")}" aria-label="${t("search_person")}"></label>
+            <div class="list" id="audRes"></div>
+            <p class="muted small" id="audCount"></p>
+          </div>
+          <button type="button" class="btn primary block" data-pub>${t("share_story")}</button>
+        </div>
+      </div>`;
+
+    const setHist = () => {
+      const u = $("[data-undo]", dlg);
+      const r = $("[data-redo]", dlg);
+      if (u) u.disabled = !hist.length;
+      if (r) r.disabled = !future.length;
+    };
+    const snapshot = () => {
+      hist.push(JSON.stringify(overlays));
+      if (hist.length > 40) hist.shift();
+      future = [];
+      setHist();
+    };
+    const restore = (json) => {
+      overlays = JSON.parse(json);
+      sel = -1;
+      paintOverlays();
+    };
+
+    function paintOverlays() {
+      const box = $("#edOvs", dlg);
+      if (!box) return;
+      box.innerHTML = overlays.map((o, i) => {
+        const tr = `translate(-50%,-50%) rotate(${Number(o.rot) || 0}deg) scale(${Number(o.scale) || 1})`;
+        const pos = `left:${o.x}%;top:${o.y}%;z-index:${o.z || i + 1};transform:${tr};`;
+        const inner = o.type === "image"
+          ? `<img alt="" src="${esc(o.src)}" style="width:${Number(o.w) || 100}%">`
+          : `<span style="color:${esc(o.color || "#fff")};font-size:${((Number(o.size) || 110) / 19.2).toFixed(2)}cqh;text-shadow:0 2px 14px rgba(0,0,0,.5)">${esc(o.text)}</span>`;
+        return `<div class="ed-ov ${i === sel ? "on" : ""}" data-ov="${i}" style="${pos}">${inner}
+          <span class="h-scale" data-h="scale" aria-hidden="true"></span>
+          <span class="h-rot" data-h="rot" aria-hidden="true"></span>
+          <button type="button" class="h-del" data-h="del" aria-label="${t("delete_el")}">×</button></div>`;
+      }).join("");
+      const tb = $("#edTextbar", dlg);
+      const selText = sel >= 0 && overlays[sel] && overlays[sel].type === "text" && !overlays[sel].emojiOnly;
+      if (tb) {
+        tb.hidden = !selText;
+        if (selText) $("#edTextInput", dlg).value = overlays[sel].text || "";
+      }
+    }
+
+    function addOverlay(o) {
+      snapshot();
+      zTop += 1;
+      o.z = zTop;
+      overlays.push(o);
+      sel = overlays.length - 1;
+      paintOverlays();
+    }
+
+    function setMedia(f) {
+      if (!f) return;
+      if (!/^image\/|^video\//.test(f.type)) { toast(t("e_only_media"), "error"); return; }
+      if (f.size > 50 * 1024 * 1024) { toast(t("e_file_big", { mb: 50 }), "error"); return; }
+      file = f;
+      mediaType = f.type.startsWith("video/") ? "video" : "image";
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = URL.createObjectURL(f);
+      $("#edEmpty", dlg).hidden = true;
+      $("#edMedia", dlg).innerHTML = mediaType === "video"
+        ? `<video src="${previewUrl}" playsinline autoplay loop muted></video>`
+        : `<img src="${previewUrl}" alt="${t("preview")}">`;
+      $("#edTools", dlg).hidden = false;
+      $("[data-go]", dlg).disabled = false;
+      applyRot();
+    }
+
+    function applyRot() {
+      const m = $("#edMedia", dlg).firstElementChild;
+      if (m) m.style.transform = `rotate(${rot}deg)`;
+    }
+
+    const onFile = (e) => setMedia(e.target.files[0]);
+    $("#edFile", dlg).onchange = onFile;
+
+    $("[data-x]", dlg).onclick = () => dlg.close();
+    $("[data-go]", dlg).onclick = () => {
+      const pub = $("#edPub", dlg);
+      pub.hidden = false;
+      syncAud();
+    };
+    $("[data-pubBack]", dlg).onclick = () => { $("#edPub", dlg).hidden = true; };
+
+    $("[data-undo]", dlg).onclick = () => {
+      if (!hist.length) return;
+      future.push(JSON.stringify(overlays));
+      restore(hist.pop());
+      setHist();
+    };
+    $("[data-redo]", dlg).onclick = () => {
+      if (!future.length) return;
+      hist.push(JSON.stringify(overlays));
+      restore(future.pop());
+      setHist();
+    };
+
+    $("[data-tool=text]", dlg).onclick = () => {
+      addOverlay({ type: "text", text: "", color: "#fff", size: 110, x: 50, y: 50, scale: 1, rot: 0 });
+      $("#edTextInput", dlg).value = "";
+      $("#edTextInput", dlg).focus();
+    };
+    $("[data-tool=emoji]", dlg).onclick = () => {
+      const box = $("#edEmojis", dlg);
+      box.hidden = !box.hidden;
+    };
+    $$("[data-emoji]", dlg).forEach((b) => {
+      b.onclick = () => {
+        addOverlay({ type: "text", text: b.dataset.emoji, size: 260, x: 50, y: 40, scale: 1, rot: 0, emojiOnly: true });
+        $("#edEmojis", dlg).hidden = true;
+      };
+    });
+    $("[data-tool=music]", dlg).onclick = () => {
+      openMusicPicker((m) => {
+        music = m;
+        toast(`${t("music_selected")}: ${m.title}`);
+      });
+    };
+    $("[data-tool=rotate]", dlg).onclick = () => { rot = (rot + 90) % 360; applyRot(); };
+    const removeSel = () => {
+      if (sel < 0) return;
+      snapshot();
+      overlays.splice(sel, 1);
+      sel = -1;
+      paintOverlays();
+    };
+    const tdone = $("[data-textdone]", dlg);
+    if (tdone) {
+      tdone.onclick = () => {
+        const o = sel >= 0 ? overlays[sel] : null;
+        if (o && o.type === "text" && !String(o.text || "").trim()) { removeSel(); return; }
+        sel = -1;
+        paintOverlays();
+      };
+    }
+
+    const textInput = $("#edTextInput", dlg);
+    textInput.oninput = () => {
+      if (sel < 0 || !overlays[sel] || overlays[sel].type !== "text") return;
+      overlays[sel].text = textInput.value;
+      const el = $(`.ed-ov[data-ov="${sel}"] span`, dlg);
+      if (el) el.textContent = textInput.value;
+    };
+    $$("[data-color]", dlg).forEach((b) => {
+      b.onclick = () => {
+        if (sel < 0 || !overlays[sel]) return;
+        snapshot();
+        overlays[sel].color = b.dataset.color;
+        paintOverlays();
+      };
+    });
+
+    // Arrastrar, escalar y girar capas.
+    let drag = null;
+    $("#edOvs", dlg).addEventListener("pointerdown", (e) => {
+      const handle = e.target.closest("[data-h]");
+      const box = e.target.closest("[data-ov]");
+      if (!box) return;
+      const i = Number(box.dataset.ov);
+      sel = i;
+      paintOverlays();
+      const stage = $("#edStage", dlg).getBoundingClientRect();
+      if (handle && handle.dataset.h === "del") {
+        snapshot();
+        overlays.splice(i, 1);
+        sel = -1;
+        paintOverlays();
+        return;
+      }
+      snapshot();
+      drag = {
+        i, mode: handle ? handle.dataset.h : "move",
+        startX: e.clientX, startY: e.clientY,
+        o: { ...overlays[i] },
+        cx: stage.left + (stage.width * overlays[i].x) / 100,
+        cy: stage.top + (stage.height * overlays[i].y) / 100,
+        w: stage.width, h: stage.height,
+      };
+      e.preventDefault();
+    });
+    const onWinMove = (e) => {
+      if (!drag) return;
+      const o = overlays[drag.i];
+      if (!o) return;
+      if (drag.mode === "move") {
+        o.x = Math.min(100, Math.max(0, drag.o.x + ((e.clientX - drag.startX) / drag.w) * 100));
+        o.y = Math.min(100, Math.max(0, drag.o.y + ((e.clientY - drag.startY) / drag.h) * 100));
+      } else if (drag.mode === "scale") {
+        const d0 = Math.hypot(drag.startX - drag.cx, drag.startY - drag.cy) || 1;
+        const d1 = Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy);
+        o.scale = Math.min(4, Math.max(0.3, (drag.o.scale || 1) * (d1 / d0)));
+      } else if (drag.mode === "rot") {
+        const a0 = Math.atan2(drag.startY - drag.cy, drag.startX - drag.cx);
+        const a1 = Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx);
+        o.rot = (drag.o.rot || 0) + ((a1 - a0) * 180) / Math.PI;
+      }
+      paintOverlays();
+    };
+    const onWinUp = () => { drag = null; };
+    window.addEventListener("pointermove", onWinMove);
+    window.addEventListener("pointerup", onWinUp);
+
+    // Dibujo a mano: cada trazo se convierte en una capa de imagen.
+    const canvas = $("#edCanvas", dlg);
+    let pen = null;
+    const canvasPos = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return { x: ((e.clientX - r.left) / r.width) * canvas.width, y: ((e.clientY - r.top) / r.height) * canvas.height };
+    };
+    $("[data-tool=draw]", dlg).onclick = () => {
+      drawing = !drawing;
+      canvas.hidden = !drawing;
+      canvas.classList.toggle("on", drawing);
+      if (drawing) {
+        const stage = $("#edStage", dlg).getBoundingClientRect();
+        canvas.width = Math.min(720, Math.round(stage.width * 2));
+        canvas.height = Math.round((canvas.width * 16) / 9);
+        const ctx = canvas.getContext("2d");
+        ctx.lineWidth = 6;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = "#fff";
+        ctx.shadowColor = "rgba(0,0,0,.5)";
+        ctx.shadowBlur = 6;
+      }
+    };
+    canvas.addEventListener("pointerdown", (e) => {
+      if (!drawing) return;
+      pen = canvasPos(e);
+      const ctx = canvas.getContext("2d");
+      ctx.beginPath();
+      ctx.moveTo(pen.x, pen.y);
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!pen) return;
+      const p = canvasPos(e);
+      const ctx = canvas.getContext("2d");
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    });
+    canvas.addEventListener("pointerup", () => {
+      if (!pen) return;
+      pen = null;
+      const data = canvas.toDataURL("image/png");
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      addOverlay({ type: "image", src: data, x: 50, y: 50, w: 100, scale: 1, rot: 0 });
+    });
+
+    // Audiencia
+    function syncAud() {
+      $$("[data-a]", dlg).forEach((b) => b.classList.toggle("on", b.dataset.a === audience));
+      $("#audCustom", dlg).hidden = audience !== "custom";
+      const c = $("#audCount", dlg);
+      if (c) c.textContent = t("selected_count", { n: customIds.size });
+    }
+    $$("[data-a]", dlg).forEach((b) => {
+      b.onclick = () => { audience = b.dataset.a; syncAud(); if (audience === "custom") loadCustom(""); };
+    });
+
+    let audTimer = null;
+    async function loadCustom(q) {
+      const box = $("#audRes", dlg);
+      if (!box) return;
+      try {
+        const people = q ? await api.searchProfiles(q) : (await api.listFollows(me.id, "following")).slice(0, 30);
+        const list = (q ? people : people).filter((u) => u.id !== me.id);
+        box.innerHTML = list.length ? list.map((u) => `
+          <button type="button" class="user-row" data-pick="${esc(u.id)}">
+            ${avatar(u, "md")}<span class="user-meta"><strong>${esc(u.username)}</strong>${u.full_name ? `<span class="muted small">${esc(u.full_name)}</span>` : ""}</span>
+            <span class="pick ${customIds.has(u.id) ? "on" : ""}">${icon(customIds.has(u.id) ? "check" : "plus")}</span>
+          </button>`).join("") : `<p class="muted pad">${t("no_results")}</p>`;
+        $$("[data-pick]", box).forEach((b) => {
+          b.onclick = () => {
+            const id = b.dataset.pick;
+            if (customIds.has(id)) customIds.delete(id); else customIds.add(id);
+            loadCustom($("#audQ", dlg).value.trim());
+            syncAud();
+          };
+        });
+      } catch (e) { box.innerHTML = `<p class="form-error">${esc(e.message)}</p>`; }
+    }
+    const audQ = $("#audQ", dlg);
+    if (audQ) {
+      audQ.addEventListener("input", (e) => {
+        clearTimeout(audTimer);
+        const q = e.target.value.trim();
+        audTimer = setTimeout(() => loadCustom(q), 240);
+      });
+    }
+
+    $("[data-pub]", dlg).onclick = async (e) => {
+      const btn = e.currentTarget;
+      const err = $(".form-error", dlg);
+      if (err) err.textContent = "";
+      if (!file) { toast(t("e_choose_media"), "error"); return; }
+      if (audience === "custom" && !customIds.size) { toast(t("select_people"), "error"); return; }
+      btn.disabled = true;
+      btn.textContent = t("uploading");
+      try {
+        await api.createStory({
+          file, audience, music,
+          overlays: overlays.map((o) => ({ ...o })),
+          audienceIds: [...customIds],
+        });
+        toast(t("story_posted"));
+        dlg.close();
+        go("#/");
+      } catch (ex) {
+        toast(ex.message || t("upload_failed"), "error");
+        btn.disabled = false;
+        btn.textContent = t("share_story");
+      }
+    };
+
+    dlg.onclose = () => {
+      window.removeEventListener("pointermove", onWinMove);
+      window.removeEventListener("pointerup", onWinUp);
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      $$("video", dlg).forEach((v) => v.pause());
+      dlg.innerHTML = "";
+      drag = null;
+      pen = null;
+    };
+    dlg.showModal();
+    if (file) setMedia(file);
+    else setTimeout(() => $("#edFile", dlg)?.click(), 60);
+    setHist();
+  }
   // ---------------------------------------------------------------- views
   async function viewHome(tk) {
     const [groups, posts] = await Promise.all([api.stories(), api.feed()]);
@@ -670,11 +1368,23 @@
     const p = await api.getProfileByUsername(username);
     if (!p) { paint(tk, emptyState(t("account_missing"), t("bad_link")), "narrow"); return; }
     const mine = p.id === me.id;
-    const [stats, posts, following] = await Promise.all([
+    const [stats, posts, following, hlList] = await Promise.all([
       api.stats(p.id), api.userPosts(p.id), mine ? Promise.resolve(false) : api.isFollowing(p.id),
+      api.highlights(p.id).catch(() => []),
     ]);
     let isFollowing = following;
     let tab = "posts";
+    const hlRow = (h) => `
+      <button class="hl" type="button" data-hl="${esc(h.id)}">
+        <span class="hl-ring">${h.cover && storySrc(h.cover) ? `<img src="${esc(storySrc(h.cover))}" alt="">` : icon("star")}</span>
+        <span class="hl-name">${esc(h.title || t("highlight"))}</span>
+      </button>`;
+    const hlHtml = (hlList.length || mine)
+      ? `<div class="highlights" data-highlights>
+          ${mine ? `<a class="hl add" href="#/archive"><span class="hl-ring">${icon("plus")}</span><span class="hl-name">${t("new_highlight")}</span></a>` : ""}
+          ${hlList.map(hlRow).join("")}
+        </div>`
+      : "";
     const page = paint(tk, `
       <section class="profile-head">
         <div class="profile-av">${avatar(p, "xl")}</div>
@@ -695,6 +1405,11 @@
           ${p.full_name ? `<p class="full-name">${esc(p.full_name)}</p>` : ""}
           ${p.bio ? `<p class="bio" data-tr-scope><span class="tr-text">${esc(p.bio)}</span>${trButton()}</p>` : ""}
           ${songCard(p)}
+          ${hlHtml}
+          ${mine ? `<div class="row profile-tools">
+            <a class="btn small cf-btn" href="#/close-friends">${icon("star")}${t("close_friends")}</a>
+            <a class="btn small" href="#/archive">${icon("archive")}${t("archive")}</a>
+          </div>` : ""}
         </div>
       </section>
       <div class="tabs" role="tablist">
@@ -703,6 +1418,15 @@
       </div>
       <div class="grid" id="grid"></div>`, "wide");
     if (!page) return;
+    $$("[data-hl]", page).forEach((b) => {
+      b.onclick = async () => {
+        try {
+          const stories = await api.highlightStories(b.dataset.hl);
+          if (!stories.length) { toast(t("highlight_empty"), "error"); return; }
+          openStories([{ user: p, stories }], 0);
+        } catch (e) { toast(e.message, "error"); }
+      };
+    });
     const grid = $("#grid", page);
     const draw = () => {
       const list = tab === "reels" ? posts.filter((x) => x.media_type === "video") : posts;
@@ -932,8 +1656,185 @@
     return unsub;
   }
 
+  // ---------------------------------------------------------------- cerca de amigos
+  async function viewCloseFriends(tk) {
+    const [members, following] = await Promise.all([api.closeFriends(), api.listFollows(me.id, "following")]);
+    const original = new Set(members.map((m) => m.id));
+    const chosen = new Set(original);
+    const known = new Map();
+    for (const u of [...members, ...following]) known.set(u.id, u);
+
+    const page = paint(tk, `
+      <section class="card cf-page">
+        <header class="cf-head">
+          <a class="icon-btn" href="#/u/${encodeURIComponent(me.username)}" aria-label="${t("back")}">${icon("back")}</a>
+          <h1>${t("close_friends")}</h1>
+          <span class="cf-chip">${icon("star")}${t("cf_badge")}</span>
+        </header>
+        <p class="muted small">${t("cf_sub")}</p>
+        <div class="cf-count">
+          <strong data-cf-count>${chosen.size}</strong>
+          <span class="muted">${t("cf_count")}</span>
+        </div>
+        <label class="search-box">${icon("search")}<input type="search" id="cfQ" placeholder="${t("cf_search")}" autocomplete="off" aria-label="${t("cf_search")}"></label>
+        <div class="list" id="cfList"></div>
+        <div class="row cf-actions">
+          <button class="btn primary" type="button" data-cf-save>${t("save_changes")}</button>
+          <a class="btn ghost" href="#/u/${encodeURIComponent(me.username)}">${t("cancel")}</a>
+        </div>
+      </section>`, "narrow");
+    if (!page) return;
+
+    const list = $("#cfList", page);
+
+    function row(u) {
+      const on = chosen.has(u.id);
+      return `<button type="button" class="user-row cf-row ${on ? "on" : ""}" data-id="${esc(u.id)}">
+        ${avatar(u, "md")}
+        <span class="user-meta"><strong>${esc(u.username)}</strong>${u.full_name ? `<span class="muted small">${esc(u.full_name)}</span>` : ""}</span>
+        <span class="cf-toggle ${on ? "on" : ""}">${icon(on ? "check" : "plus")}<em>${on ? t("cf_remove") : t("cf_add")}</em></span>
+      </button>`;
+    }
+
+    function draw(list2 = [...known.values()].sort((a, b) => Number(chosen.has(b.id)) - Number(chosen.has(a.id)) || a.username.localeCompare(b.username))) {
+      list.innerHTML = list2.length ? list2.map(row).join("") : `<p class="muted pad">${t("cf_empty")}</p>`;
+      $$("[data-id]", list).forEach((b) => {
+        b.onclick = () => {
+          const id = b.dataset.id;
+          if (chosen.has(id)) chosen.delete(id); else chosen.add(id);
+          $("[data-cf-count]", page).textContent = chosen.size;
+          draw(list2);
+        };
+      });
+    }
+    draw();
+
+    let timer = null;
+    $("#cfQ", page).addEventListener("input", (e) => {
+      clearTimeout(timer);
+      const q = e.target.value.trim();
+      if (!q) { draw(); return; }
+      timer = setTimeout(async () => {
+        try {
+          const found = await api.searchProfiles(q);
+          found.forEach((u) => known.set(u.id, u));
+          draw(found.filter((u) => u.id !== me.id));
+        } catch (err) { toast(err.message, "error"); }
+      }, 240);
+    });
+
+    $("[data-cf-save]", page).onclick = async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const added = [...chosen].filter((id) => !original.has(id));
+        const removed = [...original].filter((id) => !chosen.has(id));
+        for (const id of added) await api.addCloseFriend(id);
+        for (const id of removed) await api.removeCloseFriend(id);
+        toast(t("cf_saved"));
+        go(`#/u/${encodeURIComponent(me.username)}`);
+      } catch (ex) {
+        toast(ex.message, "error");
+        btn.disabled = false;
+      }
+    };
+  }
+
+  // ---------------------------------------------------------------- archivo y destacados
+  async function viewArchive(tk) {
+    const [stories, list] = await Promise.all([api.myStories(), api.highlights(me.id)]);
+    const tileHtml = (s) => {
+      const src = storySrc(s);
+      const media = s.media_type === "video"
+        ? (src ? `<video src="${esc(src)}" muted playsinline preload="metadata"></video>` : `<span class="arch-ph">${icon("reels")}</span>`)
+        : (src ? `<img src="${esc(src)}" alt="" loading="lazy">` : `<span class="arch-ph">${icon("camera")}</span>`);
+      return `<article class="arch-item card" data-sid="${esc(s.id)}">
+        <div class="arch-media">${media}</div>
+        <div class="arch-body">
+          <span class="arch-meta">${audBadge(s.audience)}<span class="muted small">${timeAgo(s.created_at)}</span></span>
+          <div class="row">
+            <button class="btn small" type="button" data-arch-hl>${icon("star")}${t("add_highlight")}</button>
+            <button class="btn small ghost" type="button" data-arch-del aria-label="${t("delete_story")}">${icon("trash")}</button>
+          </div>
+        </div>
+      </article>`;
+    };
+    const hlHtml = list.length ? list.map((h) => `
+      <div class="hl-row card" data-hid="${esc(h.id)}">
+        <span class="hl-ring">${h.cover && storySrc(h.cover) ? `<img src="${esc(storySrc(h.cover))}" alt="">` : icon("star")}</span>
+        <span class="user-meta"><strong>${esc(h.title || t("highlight"))}</strong></span>
+        <button class="icon-btn" type="button" data-hl-rename aria-label="${t("rename_highlight")}">${icon("text")}</button>
+        <button class="icon-btn" type="button" data-hl-del aria-label="${t("delete_highlight")}">${icon("trash")}</button>
+      </div>`).join("") : `<p class="muted pad">${t("no_highlights")}</p>`;
+
+    const page = paint(tk, `
+      <header class="arch-head">
+        <a class="icon-btn" href="#/u/${encodeURIComponent(me.username)}" aria-label="${t("back")}">${icon("back")}</a>
+        <h1>${t("archive")}</h1>
+      </header>
+      <h2 class="section-title">${t("highlights")}</h2>
+      <div class="hl-list">${hlHtml}</div>
+      <h2 class="section-title">${t("your_stories")}</h2>
+      ${stories.length ? `<div class="arch-grid">${stories.map(tileHtml).join("")}</div>`
+        : emptyState(t("archive_empty"), t("archive_empty_text"), `<button class="btn primary" data-create="story">${t("create_story")}</button>`)}`, "wide");
+    if (!page) return;
+
+    page.addEventListener("click", async (e) => {
+      const item = e.target.closest("[data-sid]");
+      const hlRow = e.target.closest("[data-hid]");
+      if (item) {
+        const id = item.dataset.sid;
+        if (e.target.closest("[data-arch-del]")) {
+          if (!confirm(t("confirm_delete_story"))) return;
+          try {
+            await api.deleteStory(id);
+            item.remove();
+            toast(t("story_deleted"));
+          } catch (ex) { toast(ex.message, "error"); }
+          return;
+        }
+        if (e.target.closest("[data-arch-hl]")) {
+          const title = await askText(t("highlight_title"), t("highlight"), t("highlight"));
+          if (!title) return;
+          try {
+            await api.createHighlight({ title, storyIds: [id] });
+            toast(t("highlight_saved"));
+            route();
+          } catch (ex) { toast(ex.message, "error"); }
+          return;
+        }
+        const one = stories.find((x) => x.id === id);
+        if (one) openStories([{ user: me, stories: [one] }], 0);
+        return;
+      }
+      if (hlRow) {
+        const id = hlRow.dataset.hid;
+        if (e.target.closest("[data-hl-del]")) {
+          if (!confirm(t("delete_highlight_confirm"))) return;
+          try {
+            await api.deleteHighlight(id);
+            hlRow.remove();
+            const box = hlRow.parentElement;
+            if (box && !box.querySelector(".hl-row")) box.innerHTML = `<p class="muted pad">${t("no_highlights")}</p>`;
+            toast(t("deleted"));
+          }
+          catch (ex) { toast(ex.message, "error"); }
+          return;
+        }
+        if (e.target.closest("[data-hl-rename]")) {
+          const cur = hlRow.querySelector("strong").textContent;
+          const title = await askText(t("rename_highlight"), cur, t("highlight"));
+          if (!title) return;
+          try { await api.renameHighlight(id, title); hlRow.querySelector("strong").textContent = title; toast(t("saved")); }
+          catch (ex) { toast(ex.message, "error"); }
+        }
+      }
+    });
+  }
+
   // ---------------------------------------------------------------- crear
   function openCreate(kind = "post") {
+    if (kind === "story") { openStoryEditor(); return; }
     const dlg = $("#createDialog");
     dlg.innerHTML = `
       <form class="create-form" id="createForm">
@@ -966,7 +1867,12 @@
       $("#dropHint", form).textContent = hints[k];
     };
     sync();
-    $$("input[name=kind]", form).forEach((r) => { r.onchange = sync; });
+    $$("input[name=kind]", form).forEach((r) => {
+      r.onchange = () => {
+        if (form.elements.kind.value === "story") { dlg.close(); openStoryEditor(); return; }
+        sync();
+      };
+    });
     let previewUrl = null;
     fileInput.onchange = () => {
       const f = fileInput.files[0];

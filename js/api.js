@@ -119,6 +119,22 @@
       return sb.storage.from("media").getPublicUrl(path).data.publicUrl;
     }
 
+    // Las historias restringidas viven en un bucket privado: se leen con
+    // enlaces firmados de corta duración y RLS decide quién puede firmarlos.
+    async function signStories(rows) {
+      const list = rows.filter((r) => r && r.storage_path);
+      if (!list.length) return rows.map((r) => (r ? { ...r, src: r.media_url } : r));
+      const paths = [...new Set(list.map((r) => r.storage_path))];
+      const map = new Map();
+      try {
+        const res = await sb.storage.from("stories").createSignedUrls(paths, 3600);
+        if (!res.error && Array.isArray(res.data)) {
+          for (const d of res.data) if (d.signedUrl) map.set(d.path, d.signedUrl);
+        }
+      } catch (e) { /* sin enlace: la historia no se muestra */ }
+      return rows.map((r) => (r ? { ...r, src: r.storage_path ? (map.get(r.storage_path) || "") : r.media_url } : r));
+    }
+
     async function followingIds(id = uid()) {
       const rows = ok(await sb.from("follows").select("following_id").eq("follower_id", id));
       return rows.map((r) => r.following_id);
@@ -280,17 +296,146 @@
         return ok(await sb.from("comments").insert({ post_id: postId, user_id: uid(), body }).select(COMMENT).single());
       },
 
-      // ----- historias -----
-      async createStory(file) {
+      // ----- historias: audiencias, música y editor -----
+      async createStory(opts) {
+        const o = opts && typeof opts === "object" && !(opts instanceof File) ? opts : { file: opts };
+        const { file, audience = "followers", music = null, overlays = [], audienceIds = [] } = o;
         const media_type = checkFile(file);
-        const media_url = await upload(file, "stories");
-        ok(await sb.from("stories").insert({ user_id: uid(), media_url, media_type }));
+        const aud = ["public", "followers", "close_friends", "custom"].includes(audience) ? audience : "followers";
+        const base = {
+          user_id: uid(), media_type, audience: aud,
+          music: music || null, overlays: Array.isArray(overlays) ? overlays.slice(0, 40) : [],
+        };
+        if (aud === "public") {
+          const media_url = await upload(file, "stories");
+          const row = ok(await sb.from("stories").insert({ ...base, media_url }).select("id").single());
+          return row.id;
+        }
+        // Audiencia restringida: primero la fila (para el control de acceso),
+        // luego el archivo en el bucket privado, luego la ruta.
+        const row = ok(await sb.from("stories").insert({ ...base, media_url: "" }).select("id").single());
+        const ext = ((file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "")) || "bin";
+        const path = `${row.id}/media.${ext}`;
+        const up = await sb.storage.from("stories").upload(path, file, { contentType: file.type || undefined });
+        if (up.error) {
+          await sb.from("stories").delete().eq("id", row.id);
+          throw new Error(up.error.message);
+        }
+        ok(await sb.from("stories").update({ storage_path: path }).eq("id", row.id));
+        if (aud === "custom" && audienceIds.length) {
+          ok(await sb.from("story_audience").insert(
+            audienceIds.filter((id) => id !== uid()).map((id) => ({ story_id: row.id, user_id: id }))));
+        }
+        return row.id;
       },
       async stories() {
         const ids = [uid(), ...(await followingIds())];
-        const rows = ok(await sb.from("stories").select(`id,user_id,media_url,media_type,created_at,${author("stories")}`)
+        const rows = ok(await sb.from("stories")
+          .select(`id,user_id,media_url,storage_path,media_type,audience,overlays,music,created_at,expires_at,${author("stories")}`)
           .in("user_id", ids).gt("expires_at", new Date().toISOString()).order("created_at"));
-        return groupStories(rows, uid());
+        return groupStories(await signStories(rows), uid());
+      },
+      async myStories() {
+        const rows = ok(await sb.from("stories")
+          .select(`id,user_id,media_url,storage_path,media_type,audience,overlays,music,created_at,expires_at,${author("stories")}`)
+          .eq("user_id", uid()).order("created_at", { ascending: false }).limit(200));
+        return signStories(rows);
+      },
+      async deleteStory(id) {
+        const r = ok(await sb.from("stories").select("storage_path").eq("id", id).eq("user_id", uid()).maybeSingle());
+        ok(await sb.from("stories").delete().eq("id", id).eq("user_id", uid()));
+        if (r && r.storage_path) await sb.storage.from("stories").remove([r.storage_path]);
+      },
+      async markStoryView(storyId) {
+        const r = await sb.from("story_views").insert({ story_id: storyId, viewer_id: uid() });
+        if (r.error && r.error.code !== "23505") return;
+      },
+      async storyViewers(storyId) {
+        const rows = ok(await sb.from("story_views")
+          .select("created_at,viewer:profiles!story_views_viewer_id_fkey(id,username,avatar_url)")
+          .eq("story_id", storyId).order("created_at", { ascending: false }).limit(100));
+        return rows.map((r) => r.viewer).filter(Boolean);
+      },
+      async reactStory(storyId, emoji) {
+        const r = await sb.from("story_reactions")
+          .upsert({ story_id: storyId, user_id: uid(), emoji }, { onConflict: "story_id,user_id" });
+        if (r.error) throw new Error(r.error.message);
+      },
+
+      // ----- cerca de amigos -----
+      async closeFriends() {
+        const rows = ok(await sb.from("close_friends")
+          .select("created_at,friend:profiles!close_friends_friend_id_fkey(id,username,full_name,avatar_url)")
+          .eq("owner_id", uid()).order("created_at"));
+        return rows.map((r) => r.friend).filter(Boolean);
+      },
+      async addCloseFriend(id) {
+        const r = await sb.from("close_friends").insert({ owner_id: uid(), friend_id: id });
+        if (r.error && r.error.code !== "23505") throw new Error(r.error.message);
+      },
+      async removeCloseFriend(id) {
+        ok(await sb.from("close_friends").delete().eq("owner_id", uid()).eq("friend_id", id));
+      },
+
+      // ----- destacados -----
+      async highlights(userId) {
+        const rows = ok(await sb.from("story_highlights")
+          .select("id,user_id,title,cover_story_id,position,created_at,cover:stories!story_highlights_cover_story_id_fkey(id,media_url,storage_path,media_type)")
+          .eq("user_id", userId).order("position").order("created_at"));
+        const signed = await signStories(rows.map((r) => r.cover).filter(Boolean));
+        const byId = new Map(signed.map((s) => [s.id, s]));
+        return rows.map((r) => ({ ...r, cover: r.cover ? (byId.get(r.cover.id) || r.cover) : null }));
+      },
+      async highlightStories(highlightId) {
+        const rows = ok(await sb.from("highlight_items")
+          .select(`position,story:stories!highlight_items_story_id_fkey(id,user_id,media_url,storage_path,media_type,audience,overlays,music,created_at,expires_at,${author("stories")})`)
+          .eq("highlight_id", highlightId).order("position"));
+        return signStories(rows.map((r) => r.story).filter(Boolean));
+      },
+      async createHighlight({ title, storyIds = [] }) {
+        const last = ok(await sb.from("story_highlights").select("position").eq("user_id", uid())
+          .order("position", { ascending: false }).limit(1));
+        const h = ok(await sb.from("story_highlights").insert({
+          user_id: uid(), title: String(title || "").slice(0, 40),
+          cover_story_id: storyIds[0] || null, position: last.length ? Number(last[0].position) + 1 : 0,
+        }).select("id").single());
+        if (storyIds.length) {
+          ok(await sb.from("highlight_items").insert(
+            storyIds.map((sid, i) => ({ highlight_id: h.id, story_id: sid, position: i }))));
+        }
+        return h.id;
+      },
+      async addToHighlight(highlightId, storyIds) {
+        const last = ok(await sb.from("highlight_items").select("position").eq("highlight_id", highlightId)
+          .order("position", { ascending: false }).limit(1));
+        let pos = last.length ? Number(last[0].position) + 1 : 0;
+        const rows = storyIds.map((sid) => ({ highlight_id: highlightId, story_id: sid, position: pos++ }));
+        const r = await sb.from("highlight_items").insert(rows);
+        if (r.error && r.error.code !== "23505") throw new Error(r.error.message);
+      },
+      async removeFromHighlight(highlightId, storyId) {
+        ok(await sb.from("highlight_items").delete().eq("highlight_id", highlightId).eq("story_id", storyId));
+      },
+      async renameHighlight(highlightId, title) {
+        ok(await sb.from("story_highlights").update({ title: String(title || "").slice(0, 40) })
+          .eq("id", highlightId).eq("user_id", uid()));
+      },
+      async deleteHighlight(highlightId) {
+        ok(await sb.from("story_highlights").delete().eq("id", highlightId).eq("user_id", uid()));
+      },
+      async reorderHighlights(ids) {
+        await Promise.all(ids.map((id, i) =>
+          sb.from("story_highlights").update({ position: i }).eq("id", id).eq("user_id", uid())));
+      },
+
+      // ----- música con licencia -----
+      async musicSearch(q) {
+        q = clean(q);
+        let b = sb.from("music_catalog")
+          .select("id,provider,provider_track_id,title,artist,artwork_url,preview_url,start_seconds,duration_seconds,license,territories,lyrics,genre,mood")
+          .limit(30);
+        if (q) b = b.or(`title.ilike.%${q}%,artist.ilike.%${q}%,genre.ilike.%${q}%,mood.ilike.%${q}%`);
+        return ok(await b);
       },
 
       // ----- mensajes -----
@@ -444,6 +589,10 @@
     };
   }
 
+  // Catálogo de música en modo demo: vacío por defecto. En la red real se
+  // lee de la tabla music_catalog, que se llena con un proveedor licenciado.
+  const DEMO_MUSIC = [];
+
   const REPLIES = [
     "¡Hola! Gracias por escribir.",
     "¡Qué bien! Esto es el modo demo de NEXA.",
@@ -487,6 +636,22 @@
     const byNew = (a, b) => b.created_at.localeCompare(a.created_at);
     const byOld = (a, b) => a.created_at.localeCompare(b.created_at);
     const followingIds = (id = uid()) => s.follows.filter((f) => f.follower_id === id).map((f) => f.following_id);
+
+    // Estado nuevo para historias con audiencia (compatible con datos previos).
+    for (const k of ["closeFriends", "storyViews", "storyReactions", "storyAudience", "highlights", "highlightItems"]) {
+      if (!Array.isArray(s[k])) s[k] = [];
+    }
+    const canSeeStory = (st) => {
+      if (st.user_id === me) return true;
+      if (st.audience === "close_friends") {
+        return s.closeFriends.some((c) => c.owner_id === st.user_id && c.friend_id === me);
+      }
+      if (st.audience === "custom") {
+        return s.storyAudience.some((a) => a.story_id === st.id && a.user_id === me);
+      }
+      if (st.audience === "followers") return followingIds(st.user_id).includes(me);
+      return true;
+    };
     const isFollowing = (id) => s.follows.some((f) => f.follower_id === uid() && f.following_id === id);
     const notify = (to, type, post_id = null) => {
       if (to === me) return;
@@ -639,18 +804,129 @@
         return { ...c, author: author(c.user_id) };
       },
 
-      async createStory(file) {
+      async createStory(opts) {
+        const o = opts && typeof opts === "object" && !(opts instanceof File) ? opts : { file: opts };
+        const { file, audience = "followers", music = null, overlays = [], audienceIds = [] } = o;
         const media_type = checkFile(file, DEMO_MAX_MB);
-        s.stories.push({ id: uuid(), user_id: uid(), media_url: await fileToDataUrl(file), media_type,
-          created_at: now(), expires_at: new Date(Date.now() + DAY).toISOString() });
+        const id = uuid();
+        const aud = ["public", "followers", "close_friends", "custom"].includes(audience) ? audience : "followers";
+        s.stories.push({
+          id, user_id: uid(), media_url: await fileToDataUrl(file), media_type,
+          audience: aud, music: music || null, overlays: Array.isArray(overlays) ? overlays : [],
+          created_at: now(), expires_at: new Date(Date.now() + DAY).toISOString(),
+        });
+        if (aud === "custom" && audienceIds.length) {
+          s.storyAudience.push(...audienceIds.map((uid2) => ({ story_id: id, user_id: uid2 })));
+        }
         await save();
+        return id;
       },
       async stories() {
         const ids = new Set([uid(), ...followingIds()]);
         const t = now();
-        const rows = s.stories.filter((x) => ids.has(x.user_id) && x.expires_at > t).sort(byOld)
-          .map((x) => ({ ...x, author: author(x.user_id) }));
+        const rows = s.stories
+          .filter((x) => ids.has(x.user_id) && x.expires_at > t && canSeeStory(x))
+          .sort(byOld)
+          .map((x) => ({ ...x, src: x.media_url, author: author(x.user_id) }));
         return groupStories(rows, me);
+      },
+      async myStories() {
+        return s.stories.filter((x) => x.user_id === uid()).sort(byNew)
+          .map((x) => ({ ...x, src: x.media_url, author: author(x.user_id) }));
+      },
+      async deleteStory(id) {
+        s.stories = s.stories.filter((x) => !(x.id === id && x.user_id === uid()));
+        s.storyViews = s.storyViews.filter((v) => v.story_id !== id);
+        s.highlightItems = s.highlightItems.filter((i) => i.story_id !== id);
+        await save();
+      },
+      async markStoryView(id) {
+        if (!s.storyViews.some((v) => v.story_id === id && v.viewer_id === me)) {
+          s.storyViews.push({ story_id: id, viewer_id: me, created_at: now() });
+          await save();
+        }
+      },
+      async storyViewers(id) {
+        return s.storyViews.filter((v) => v.story_id === id).map((v) => pub(findUser(v.viewer_id))).filter(Boolean);
+      },
+      async reactStory(id, emoji) {
+        const found = s.storyReactions.find((r) => r.story_id === id && r.user_id === me);
+        if (found) found.emoji = emoji;
+        else s.storyReactions.push({ story_id: id, user_id: me, emoji, created_at: now() });
+        const st = s.stories.find((x) => x.id === id);
+        if (st && st.user_id !== me) {
+          s.notifications.push({ id: uuid(), user_id: st.user_id, actor_id: me, type: "story_reaction", post_id: null, created_at: now(), read: false });
+        }
+        await save();
+      },
+
+      async closeFriends() {
+        return s.closeFriends.filter((c) => c.owner_id === me).map((c) => pub(findUser(c.friend_id))).filter(Boolean);
+      },
+      async addCloseFriend(id) {
+        if (id === uid() || s.closeFriends.some((c) => c.owner_id === me && c.friend_id === id)) return;
+        s.closeFriends.push({ owner_id: me, friend_id: id, created_at: now() });
+        await save();
+      },
+      async removeCloseFriend(id) {
+        s.closeFriends = s.closeFriends.filter((c) => !(c.owner_id === me && c.friend_id === id));
+        await save();
+      },
+
+      async highlights(userId) {
+        return s.highlights.filter((h) => h.user_id === userId).sort((a, b) => a.position - b.position)
+          .map((h) => {
+            const cover = s.stories.find((x) => x.id === h.cover_story_id);
+            return { ...h, cover: cover ? { ...cover, src: cover.media_url } : null };
+          });
+      },
+      async highlightStories(highlightId) {
+        const items = s.highlightItems.filter((i) => i.highlight_id === highlightId).sort((a, b) => a.position - b.position);
+        return items.map((i) => s.stories.find((x) => x.id === i.story_id)).filter((x) => x && canSeeStory(x))
+          .map((x) => ({ ...x, src: x.media_url, author: author(x.user_id) }));
+      },
+      async createHighlight({ title, storyIds = [] }) {
+        const mine = s.highlights.filter((h) => h.user_id === me);
+        const id = uuid();
+        s.highlights.push({ id, user_id: me, title: String(title || "").slice(0, 40), cover_story_id: storyIds[0] || null,
+          position: mine.length, created_at: now() });
+        storyIds.forEach((sid, i) => s.highlightItems.push({ highlight_id: id, story_id: sid, position: i }));
+        await save();
+        return id;
+      },
+      async addToHighlight(highlightId, storyIds) {
+        const existing = s.highlightItems.filter((i) => i.highlight_id === highlightId);
+        let pos = existing.length;
+        storyIds.forEach((sid) => {
+          if (!existing.some((i) => i.story_id === sid)) {
+            s.highlightItems.push({ highlight_id: highlightId, story_id: sid, position: pos++ });
+          }
+        });
+        await save();
+      },
+      async removeFromHighlight(highlightId, storyId) {
+        s.highlightItems = s.highlightItems.filter((i) => !(i.highlight_id === highlightId && i.story_id === storyId));
+        await save();
+      },
+      async renameHighlight(highlightId, title) {
+        const h = s.highlights.find((x) => x.id === highlightId && x.user_id === me);
+        if (h) { h.title = String(title || "").slice(0, 40); await save(); }
+      },
+      async deleteHighlight(highlightId) {
+        s.highlights = s.highlights.filter((h) => !(h.id === highlightId && h.user_id === me));
+        s.highlightItems = s.highlightItems.filter((i) => i.highlight_id !== highlightId);
+        await save();
+      },
+      async reorderHighlights(ids) {
+        ids.forEach((id, i) => {
+          const h = s.highlights.find((x) => x.id === id && x.user_id === me);
+          if (h) h.position = i;
+        });
+        await save();
+      },
+      async musicSearch(q) {
+        q = String(q || "").trim().toLowerCase();
+        return DEMO_MUSIC.filter((m) => !q || `${m.title} ${m.artist}`.toLowerCase().includes(q));
       },
 
       async conversations() {
