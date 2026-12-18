@@ -635,6 +635,65 @@
           .insert({ sender_id: uid(), receiver_id: otherId, body, ...(att || {}) })
           .select("*").single());
       },
+      async editMessage(messageId, body) {
+        body = String(body || "").trim().slice(0, 2000);
+        if (!body) throw new Error(T("e_write_message"));
+        return ok(await sb.from("messages").update({ body })
+          .eq("id", messageId).eq("sender_id", uid())
+          .select("*").single());
+      },
+      async deleteMessage(messageId) {
+        const row = ok(await sb.from("messages").select("id,attachment_path")
+          .eq("id", messageId).eq("sender_id", uid()).maybeSingle());
+        if (!row) return false;
+        if (row.attachment_path) {
+          const result = await sb.storage.from("chat").remove([row.attachment_path]);
+          if (result.error) throw new Error(translate(result.error.message));
+        }
+        ok(await sb.from("messages").delete().eq("id", messageId).eq("sender_id", uid()));
+        return true;
+      },
+      async notes() {
+        return ok(await sb.from("user_notes")
+          .select("user_id,body,created_at,updated_at,expires_at,profile:profiles!user_notes_user_id_fkey(id,username,avatar_url)")
+          .gt("expires_at", new Date().toISOString())
+          .order("updated_at", { ascending: false }).limit(100));
+      },
+      async saveNote(body) {
+        body = Array.from(String(body || "").trim()).slice(0, 60).join("");
+        if (!body) throw new Error(T("note_empty"));
+        return ok(await sb.from("user_notes").upsert({ user_id: uid(), body })
+          .select("user_id,body,created_at,updated_at,expires_at").single());
+      },
+      async deleteNote() {
+        ok(await sb.from("user_notes").delete().eq("user_id", uid()));
+      },
+      subscribePresence(cb) {
+        const me = uid();
+        const channel = sb.channel("nexa-presence", { config: { presence: { key: me } } });
+        const publish = () => {
+          const ids = new Set(Object.values(channel.presenceState())
+            .flat().map((entry) => entry.user_id).filter(Boolean));
+          cb(ids);
+        };
+        channel.on("presence", { event: "sync" }, publish)
+          .on("presence", { event: "join" }, publish)
+          .on("presence", { event: "leave" }, publish)
+          .subscribe((status) => {
+            if (status === "SUBSCRIBED") {
+              channel.track({ user_id: me, active_at: new Date().toISOString() }).then(publish);
+            }
+          });
+        return () => { sb.removeChannel(channel); };
+      },
+      subscribeNotes(cb) {
+        const channel = sb.channel("notes-" + uid())
+          .on("postgres_changes", { event: "*", schema: "public", table: "user_notes" }, cb)
+          .subscribe((status) => {
+            if (status === "SUBSCRIBED") cb({ eventType: "SYNC" });
+          });
+        return () => sb.removeChannel(channel);
+      },
       async markRead(otherId) {
         ok(await sb.from("messages").update({ read_at: new Date().toISOString() })
           .eq("receiver_id", uid()).eq("sender_id", otherId).is("read_at", null));
@@ -686,7 +745,7 @@
       },
       async groupMessages(id) {
         return ok(await sb.from("messages")
-          .select("id,body,created_at,sender_id,conversation_id,attachment_path,attachment_type,attachment_name,attachment_mime,attachment_bytes,sender:profiles!messages_sender_id_fkey(id,username,avatar_url)")
+          .select("id,body,created_at,edited_at,sender_id,conversation_id,attachment_path,attachment_type,attachment_name,attachment_mime,attachment_bytes,sender:profiles!messages_sender_id_fkey(id,username,avatar_url)")
           .eq("conversation_id", id).order("created_at").limit(500));
       },
       async sendGroupMessage(id, body, attachment) {
@@ -695,7 +754,7 @@
         if (!body && !att) throw new Error(T("e_write_message"));
         return ok(await sb.from("messages")
           .insert({ sender_id: uid(), conversation_id: id, body, ...(att || {}) })
-          .select("id,body,created_at,sender_id,conversation_id,attachment_path,attachment_type,attachment_name,attachment_mime,attachment_bytes").single());
+          .select("id,body,created_at,edited_at,sender_id,conversation_id,attachment_path,attachment_type,attachment_name,attachment_mime,attachment_bytes").single());
       },
       async markGroupRead(id) {
         ok(await sb.from("conversation_members").update({ last_read_at: new Date().toISOString() })
@@ -744,21 +803,29 @@
       subscribeGroups(ids, cb) {
         const list = [...new Set(ids || [])].slice(0, 40);
         if (!list.length) return () => {};
-        let ch = sb.channel("grp-" + uid());
-        for (const id of list) {
-          ch = ch.on("postgres_changes",
-            { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${id}` },
-            (payload) => cb(payload.new));
-        }
-        ch.subscribe();
-        return () => sb.removeChannel(ch);
+        const allowed = new Set(list);
+        const channel = sb.channel("grp-" + uid())
+          .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) => {
+            const message = payload.new?.id ? payload.new : payload.old;
+            if (message?.conversation_id && allowed.has(message.conversation_id)) {
+              cb({ eventType: payload.eventType, message: payload.new, old: payload.old });
+            }
+          })
+          .subscribe();
+        return () => sb.removeChannel(channel);
       },
 
       subscribeMessages(cb) {
         const ch = sb.channel("dm-" + uid())
           .on("postgres_changes",
-            { event: "INSERT", schema: "public", table: "messages", filter: `receiver_id=eq.${uid()}` },
-            (payload) => cb(payload.new))
+            { event: "*", schema: "public", table: "messages" },
+            (payload) => {
+              const message = payload.new?.id ? payload.new : payload.old;
+              if (message && !message.conversation_id &&
+                (message.sender_id === uid() || message.receiver_id === uid())) {
+                cb({ eventType: payload.eventType, message: payload.new, old: payload.old });
+              }
+            })
           .subscribe();
         return () => sb.removeChannel(ch);
       },
@@ -954,9 +1021,18 @@
 
       // ----- llamadas de grupo -----
       async startGroupCall(conversationId) {
-        return ok(await sb.from("group_calls")
+        const result = await sb.from("group_calls")
           .insert({ conversation_id: conversationId, started_by: uid() })
-          .select("id,conversation_id,started_by,started_at,ended_at").single());
+          .select("id,conversation_id,started_by,started_at,ended_at").single();
+        if (result.error && result.error.code === "23505") {
+          const active = await sb.from("group_calls")
+            .select("id,conversation_id,started_by,started_at,ended_at")
+            .eq("conversation_id", conversationId).is("ended_at", null)
+            .order("started_at", { ascending: false }).limit(1).maybeSingle();
+          if (!active.error && active.data) return active.data;
+        }
+        if (result.error) throw new Error(translate(result.error.message));
+        return result.data;
       },
       async activeGroupCall(conversationId) {
         const res = await sb.from("group_calls")
@@ -965,6 +1041,17 @@
           .order("started_at", { ascending: false }).limit(1).maybeSingle();
         if (res.error) throw new Error(translate(res.error.message));
         return res.data;
+      },
+      subscribeGroupCalls(conversationId, cb) {
+        const channel = sb.channel("group-call-" + conversationId)
+          .on("postgres_changes", {
+            event: "*", schema: "public", table: "group_calls",
+            filter: `conversation_id=eq.${conversationId}`,
+          }, cb)
+          .subscribe((status) => {
+            if (status === "SUBSCRIBED") cb({ eventType: "SYNC" });
+          });
+        return () => sb.removeChannel(channel);
       },
       async endGroupCall(callId) {
         ok(await sb.from("group_calls").update({ ended_at: new Date().toISOString() }).eq("id", callId));
@@ -1148,7 +1235,7 @@
     const followingIds = (id = uid()) => s.follows.filter((f) => f.follower_id === id).map((f) => f.following_id);
 
     // Estado nuevo para historias con audiencia (compatible con datos previos).
-    for (const k of ["closeFriends", "storyViews", "storyReactions", "storyAudience", "highlights", "highlightItems", "conversations", "conversationMembers", "calls", "callSignals", "channels", "channelSubscribers", "channelPosts", "directCalls", "directCallSignals"]) {
+    for (const k of ["closeFriends", "storyViews", "storyReactions", "storyAudience", "highlights", "highlightItems", "conversations", "conversationMembers", "calls", "callSignals", "channels", "channelSubscribers", "channelPosts", "directCalls", "directCallSignals", "notes"]) {
       if (!Array.isArray(s[k])) s[k] = [];
     }
     const canSeeStory = (st) => {
@@ -1462,6 +1549,31 @@
         return Array.isArray(cfg.ICE_SERVERS) && cfg.ICE_SERVERS.length ? cfg.ICE_SERVERS : STUN_SERVERS;
       },
 
+      async notes() {
+        const t = now();
+        return s.notes.filter((n) => n.expires_at > t && (
+          n.user_id === uid() || followingIds().includes(n.user_id)
+        )).sort(byNew).map((n) => ({ ...n, profile: pub(findUser(n.user_id)) }));
+      },
+      async saveNote(body) {
+        body = Array.from(String(body || "").trim()).slice(0, 60).join("");
+        if (!body) throw new Error(T("note_empty"));
+        const note = { user_id: uid(), body, created_at: now(), updated_at: now(), expires_at: new Date(Date.now() + DAY).toISOString() };
+        const i = s.notes.findIndex((n) => n.user_id === uid());
+        if (i >= 0) s.notes[i] = note;
+        else s.notes.push(note);
+        await save();
+        return { ...note, profile: pub(findUser(uid())) };
+      },
+      async deleteNote() {
+        s.notes = s.notes.filter((n) => n.user_id !== uid());
+        await save();
+      },
+      subscribePresence(cb) {
+        cb(new Set([uid()]));
+        return () => {};
+      },
+      subscribeNotes() { return () => {}; },
       async conversations() {
         const m = uid();
         const rows = s.messages.filter((x) => !x.conversation_id && (x.sender_id === m || x.receiver_id === m)).sort(byNew);
@@ -1481,6 +1593,23 @@
         await save();
         if (SEED_IDS.includes(otherId)) autoReply(otherId, me);
         return msg;
+      },
+      async editMessage(messageId, body) {
+        body = String(body || "").trim().slice(0, 2000);
+        if (!body) throw new Error(T("e_write_message"));
+        const msg = s.messages.find((x) => x.id === messageId && x.sender_id === uid());
+        if (!msg) throw new Error(T("e_message_missing"));
+        msg.body = body;
+        msg.edited_at = now();
+        await save();
+        return msg;
+      },
+      async deleteMessage(messageId) {
+        const msg = s.messages.find((x) => x.id === messageId && x.sender_id === uid());
+        if (!msg) return false;
+        s.messages = s.messages.filter((x) => x !== msg);
+        await save();
+        return true;
       },
       async markRead(otherId) {
         const m = uid();
@@ -1585,11 +1714,15 @@
       },
       subscribeGroups(ids, cb) {
         const list = new Set(ids || []);
-        const fn = (m) => { if (m.conversation_id && list.has(m.conversation_id)) cb(m); };
+        const fn = (m) => { if (m.conversation_id && list.has(m.conversation_id)) cb({ eventType: "INSERT", message: m, old: null }); };
         groupListeners.add(fn);
         return () => groupListeners.delete(fn);
       },
-      subscribeMessages(cb) { listeners.add(cb); return () => listeners.delete(cb); },
+      subscribeMessages(cb) {
+        const fn = (m) => cb({ eventType: "INSERT", message: m, old: null });
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
 
       async notifications() {
         return s.notifications.filter((n) => n.user_id === uid()).sort(byNew).slice(0, 50)
@@ -1732,6 +1865,7 @@
         const rows = s.calls.filter((c) => c.conversation_id === conversationId && !c.ended_at);
         return rows.length ? rows[rows.length - 1] : null;
       },
+      subscribeGroupCalls() { return () => {}; },
       async endGroupCall(callId) {
         const c = s.calls.find((x) => x.id === callId);
         if (c && !c.ended_at) { c.ended_at = now(); await save(); }

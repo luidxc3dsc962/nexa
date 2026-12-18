@@ -66,6 +66,7 @@
     close: '<path d="M6 6l12 12M18 6 6 18"/>',
     music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
     play: '<path d="M8 5v14l11-7z" fill="currentColor"/>',
+    mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/>',
     grid: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
     back: '<path d="M15 5l-7 7 7 7"/>',
     logout: '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l-4-4 4-4M6 12h10"/>',
@@ -439,6 +440,7 @@
   // ---------------------------------------------------------------- stories
   const REACTIONS = ["❤️", "🔥", "😂", "😮", "😢", "👏"];
   const EMOJIS = ["😀", "😍", "🔥", "💜", "✨", "🌙", "🎉", "🙌", "💯", "🥳", "🌈", "☀️", "🦋", "🍕", "🎧", "⚡", "💫", "🫶"];
+  const CHAT_EMOJIS = ["😀", "😂", "🥹", "😍", "😘", "😎", "😭", "😮", "🤔", "🥳", "🔥", "❤️", "🫶", "💯", "👏", "🎉", "✨", "👍", "👎", "🙏", "🙌", "💜", "💙", "💚", "🌈", "🎧", "🐱", "🐶", "🍕", "☕"];
   const TEXT_COLORS = ["#ffffff", "#0a0c14", "#8b7cff", "#4b8fff", "#54d69b", "#ffd166", "#ff4d6d", "#34d1e0"];
   const AUD_KEY = { public: "aud_public", followers: "aud_followers", close_friends: "aud_close_friends", custom: "aud_custom" };
 
@@ -950,7 +952,7 @@
   }
 
   // ------------------------------------------------------------ editor de historias
-  function askText(title, value = "", placeholder = "") {
+  function askText(title, value = "", placeholder = "", maxLength = 40) {
     const dlg = $("#listDialog");
     return new Promise((resolve) => {
       let done = false;
@@ -959,7 +961,7 @@
           <div class="dlg-head"><h2>${esc(title)}</h2>
             <button type="button" class="icon-btn" data-x aria-label="${t("close")}">${icon("close")}</button></div>
           <div class="dlg-body stack">
-            <input name="v" class="input" maxlength="40" value="${esc(value)}" placeholder="${esc(placeholder)}" aria-label="${esc(title)}">
+            <input name="v" class="input" maxlength="${Number(maxLength) || 40}" value="${esc(value)}" placeholder="${esc(placeholder)}" aria-label="${esc(title)}">
             <div class="row"><button class="btn primary" type="submit">${t("save")}</button></div>
           </div>
         </form>`;
@@ -974,6 +976,36 @@
       $("form", dlg).onsubmit = (e) => { e.preventDefault(); finish($("input", dlg).value.trim()); };
       dlg.showModal();
       setTimeout(() => $("input", dlg)?.focus(), 40);
+    });
+  }
+
+  function askMessageText(title, value = "") {
+    const dlg = $("#listDialog");
+    return new Promise((resolve) => {
+      let done = false;
+      dlg.innerHTML = `
+        <form class="dlg-form">
+          <div class="dlg-head"><h2>${esc(title)}</h2>
+            <button type="button" class="icon-btn" data-x aria-label="${t("close")}">${icon("close")}</button></div>
+          <div class="dlg-body stack">
+            <textarea name="body" maxlength="2000" rows="4" aria-label="${esc(title)}">${esc(value)}</textarea>
+            <div class="row"><button class="btn primary" type="submit">${t("save")}</button></div>
+          </div>
+        </form>`;
+      const finish = (text) => {
+        if (done) return;
+        done = true;
+        dlg.close();
+        resolve(text);
+      };
+      dlg.onclose = () => finish(null);
+      $("[data-x]", dlg).onclick = () => finish(null);
+      $("form", dlg).onsubmit = (event) => {
+        event.preventDefault();
+        finish($("textarea", dlg).value.trim());
+      };
+      dlg.showModal();
+      setTimeout(() => $("textarea", dlg)?.focus(), 40);
     });
   }
 
@@ -2074,19 +2106,27 @@
   }
 
   async function viewInbox(tk, otherId, groupId) {
-    const [convs, groups, following] = await Promise.all([
+    let notesUnavailable = false;
+    const [convs, groups, following, loadedNotes] = await Promise.all([
       api.conversations(),
       api.groupConversations(),
       api.listFollows(me.id, "following").catch(() => []),
+      api.notes().catch(() => { notesUnavailable = true; return []; }),
     ]);
+    let notes = loadedNotes;
     let other = null;
     let msgs = [];
     let group = null;
     let gmsgs = [];
+    let activeGroupCall = null;
+    let unsubGroupCalls = () => {};
     if (groupId) {
       group = await api.group(groupId);
       if (group) {
-        gmsgs = await api.groupMessages(groupId);
+        [gmsgs, activeGroupCall] = await Promise.all([
+          api.groupMessages(groupId),
+          api.activeGroupCall(groupId).catch(() => null),
+        ]);
         api.markGroupRead(groupId).then(refreshBadges).catch(() => {});
         api.markGroupNotificationsRead(groupId).catch(() => {});
       }
@@ -2100,11 +2140,12 @@
       }
     }
     const hasChat = Boolean(group) || Boolean(other) || Boolean(otherId);
+    let onlineIds = new Set([me.id]);
 
     const msgHtml = (m) => {
       const mine = m.sender_id === me.id;
       const body = m.body ? `<span class="tr-text">${esc(m.body)}</span>` : "";
-      return `<div data-mid="${esc(m.id)}" class="msg ${mine ? "out" : "in"}" data-tr-scope>${body}${attachHtml(m)}<time>${timeAgo(m.created_at)}${mine ? "" : ` · ${trButton()}`}</time></div>`;
+      return `<div data-mid="${esc(m.id)}" class="msg ${mine ? "out" : "in"}" data-tr-scope>${body}${attachHtml(m)}<time>${timeAgo(m.created_at)}${m.edited_at ? ` · ${t("edited")}` : ""}${mine ? "" : ` · ${trButton()}`}</time>${mine ? `<div class="msg-actions">${m.body ? `<button type="button" data-edit-msg="${esc(m.id)}" aria-label="${t("edit_message")}" title="${t("edit_message")}">${icon("pen")}</button>` : ""}<button type="button" data-delete-msg="${esc(m.id)}" aria-label="${t("delete_message")}" title="${t("delete_message")}">${icon("trash")}</button></div>` : ""}</div>`;
     };
     const memberById = new Map((group ? group.members : []).map((u) => [u.id, u]));
     const senderOf = (m) => m.sender || memberById.get(m.sender_id) || { id: m.sender_id, username: t("someone"), avatar_url: "" };
@@ -2115,7 +2156,8 @@
       return `<div data-mid="${esc(m.id)}" class="msg gmsg ${mine ? "out" : "in"}" data-tr-scope>
         ${mine ? "" : `<span class="msg-who">${esc(who.username)}</span>`}
         ${body}${attachHtml(m)}
-        <time>${timeAgo(m.created_at)}${mine ? "" : ` · ${trButton()}`}</time></div>`;
+        <time>${timeAgo(m.created_at)}${m.edited_at ? ` · ${t("edited")}` : ""}${mine ? "" : ` · ${trButton()}`}</time>
+        ${mine ? `<div class="msg-actions">${m.body ? `<button type="button" data-edit-msg="${esc(m.id)}" aria-label="${t("edit_message")}" title="${t("edit_message")}">${icon("pen")}</button>` : ""}<button type="button" data-delete-msg="${esc(m.id)}" aria-label="${t("delete_message")}" title="${t("delete_message")}">${icon("trash")}</button></div>` : ""}</div>`;
     };
     const previewText = (m) => {
       if (!m) return "";
@@ -2124,9 +2166,9 @@
     };
     const convHtml = (c) => `
       <a class="conv ${other && c.other.id === other.id ? "active" : ""}" href="#/messages/${encodeURIComponent(c.other.id)}">
-        ${avatar(c.other, "md")}
+        <span class="presence-avatar">${avatar(c.other, "md")}${onlineIds.has(c.other.id) ? `<i class="presence-dot" title="${t("active_now")}"></i>` : ""}</span>
         <span class="user-meta"><strong>${esc(c.other.username)}</strong>
-          <span class="muted small">${c.last.sender_id === me.id ? `${t("you")}: ` : ""}${esc(trunc(previewText(c.last), 38))} · ${timeAgo(c.last.created_at)}</span></span>
+          <span class="muted small">${onlineIds.has(c.other.id) ? `<i class="presence-label">${t("active_now")}</i> · ` : ""}${c.last.sender_id === me.id ? `${t("you")}: ` : ""}${esc(trunc(previewText(c.last), 38))} · ${timeAgo(c.last.created_at)}</span></span>
         ${c.unread && !(other && c.other.id === other.id) ? '<i class="dot"></i>' : ""}
       </a>`;
     const gConvHtml = (g) => {
@@ -2141,12 +2183,27 @@
       </a>`;
     };
     const groupListHtml = (rows) => rows.length ? `<p class="side-label">${t("groups")}</p>${rows.map(gConvHtml).join("")}` : "";
+    const renderNotes = (rows) => rows.length
+      ? rows.map((note) => {
+        const owner = note.user_id === me.id;
+        const profile = note.profile || (owner ? me : {});
+        return `<div class="note-card ${owner ? "mine" : ""}">
+          <span class="presence-avatar">${avatar(profile, "sm")}${onlineIds.has(note.user_id) ? '<i class="presence-dot"></i>' : ""}</span>
+          <span class="note-bubble">${esc(note.body)}</span>
+          <strong class="small">${owner ? t("you") : esc(profile.username || t("someone"))}</strong>
+          ${owner ? `<button type="button" class="note-edit" data-note-edit>${icon("pen")}</button>` : ""}
+        </div>`;
+      }).join("")
+      : `<p class="muted small">${t(notesUnavailable ? "notes_setup" : "notes_empty")}</p>`;
 
     const attachUi = api.mode === "supabase"
       ? `<button type="button" class="icon-btn" data-attach aria-label="${t("attach")}" title="${t("attach")}">${icon("clip")}</button>
          <input type="file" hidden data-attachfile accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip,.rar,.7z">
-         <span class="attach-chip" data-attachchip hidden></span>`
+         <span class="attach-chip" data-attachchip hidden></span>
+         <button type="button" class="icon-btn" data-voice aria-label="${t("voice_note")}" title="${t("voice_note")}">${icon("mic")}</button>`
       : "";
+    const chatTools = `<button type="button" class="icon-btn" data-emoji-toggle aria-label="${t("emoji")}" title="${t("emoji")}">${icon("sticker")}</button>
+      <div class="chat-emoji-picker" data-chat-emojis hidden>${CHAT_EMOJIS.map((emoji) => `<button type="button" data-chat-emoji="${esc(emoji)}" aria-label="${esc(emoji)}">${emoji}</button>`).join("")}</div>`;
     const groupPane = group ? `
       <header class="chat-head">
         <a class="icon-btn back" href="#/messages" aria-label="${t("back")}">${icon("back")}</a>
@@ -2162,15 +2219,23 @@
         </div>
       </header>
       <div class="gmembers" id="gMembers" hidden></div>
+      ${activeGroupCall ? `<div class="active-call-banner"><span>${t("group_call_active")}</span><button type="button" class="btn primary small" data-join-gcall>${t("join_call")}</button></div>` : ""}
       <div class="chat-log" id="chatLog">${gmsgs.length ? gmsgs.map(gMsgHtml).join("") : `<p class="muted center pad" id="noMsgs">${t("group_empty_text")}</p>`}</div>
-      <form class="chat-form" id="chatForm">${attachUi}<input name="body" maxlength="2000" placeholder="${t("group_write_ph")}" autocomplete="off" aria-label="${t("message")}"><button class="btn primary small" type="submit">${t("send")}</button></form>`
+      <form class="chat-form" id="chatForm">${chatTools}${attachUi}<input name="body" maxlength="2000" placeholder="${t("group_write_ph")}" autocomplete="off" aria-label="${t("message")}"><button class="btn primary small" type="submit">${t("send")}</button></form>`
       : null;
 
     const page = paint(tk, `
       <div class="inbox card ${hasChat ? "has-chat" : ""}">
         <section class="conv-pane">
           <h1 class="pane-title">${t("nav_messages")}</h1>
-          <div class="conv-tools"><button class="btn primary small" type="button" id="newGroup">${icon("users")}${t("new_group")}</button></div>
+          <div class="conv-tools">
+            <button class="btn primary small" type="button" id="newGroup">${icon("users")}${t("new_group")}</button>
+            <section class="notes-board">
+              <header><strong>${t("notes")}</strong><button type="button" class="btn ghost small" data-note-create>${notes.some((n) => n.user_id === me.id) ? t("edit_note") : t("add_note")}</button></header>
+              <div class="notes-list" id="notesList">${renderNotes(notes)}</div>
+              ${notes.some((n) => n.user_id === me.id) ? `<button type="button" class="link small" data-note-delete>${t("delete_note")}</button>` : ""}
+            </section>
+          </div>
           <label class="search-box small">${icon("search")}<input id="newChat" type="search" placeholder="${t("who_to_write")}" autocomplete="off" aria-label="${t("search_person")}"></label>
           <div id="newChatResults" class="list"></div>
           <div class="list" id="convList">
@@ -2186,11 +2251,12 @@
               <a class="icon-btn back" href="#/messages" aria-label="${t("back")}">${icon("back")}</a>
               <a class="user-chip" href="#/u/${encodeURIComponent(other.username)}">${avatar(other, "sm")}<strong>${esc(other.username)}</strong></a>
               <div class="chat-head-actions">
+                <span class="peer-presence ${onlineIds.has(other.id) ? "on" : ""}" data-peer-presence>${onlineIds.has(other.id) ? t("active_now") : t("inactive")}</span>
                 <button type="button" class="icon-btn" data-dcall aria-label="${t("call_user")}" title="${t("call_user")}">${icon("phone")}</button>
               </div>
             </header>
             <div class="chat-log" id="chatLog">${msgs.length ? msgs.map(msgHtml).join("") : `<p class="muted center pad" id="noMsgs">${esc(t("first_message", { u: other.username }))}</p>`}</div>
-            <form class="chat-form" id="chatForm">${attachUi}<input name="body" maxlength="2000" placeholder="${t("write_message_ph")}" autocomplete="off" aria-label="${t("message")}"><button class="btn primary small" type="submit">${t("send")}</button></form>`
+            <form class="chat-form" id="chatForm">${chatTools}${attachUi}<input name="body" maxlength="2000" placeholder="${t("write_message_ph")}" autocomplete="off" aria-label="${t("message")}"><button class="btn primary small" type="submit">${t("send")}</button></form>`
               : otherId
                 ? emptyState(t("account_missing"))
                 : `<div class="chat-empty">${icon("send", "big")}<h2>${t("your_messages")}</h2><p class="muted">${t("your_messages_text")}</p></div>`)}
@@ -2223,6 +2289,53 @@
         if (gb) gb.innerHTML = groupListHtml(gl);
       } catch (e) { /* se actualiza en la próxima visita */ }
     };
+
+    const paintNotes = (rows) => {
+      notes = rows;
+      const box = $("#notesList", page);
+      if (box) box.innerHTML = renderNotes(notes);
+      const create = $("[data-note-create]", page);
+      if (create) create.textContent = notes.some((n) => n.user_id === me.id) ? t("edit_note") : t("add_note");
+      const board = $(".notes-board", page);
+      const oldDelete = $("[data-note-delete]", page);
+      if (notes.some((n) => n.user_id === me.id) && !oldDelete) {
+        board.insertAdjacentHTML("beforeend", `<button type="button" class="link small" data-note-delete>${t("delete_note")}</button>`);
+      } else if (!notes.some((n) => n.user_id === me.id) && oldDelete) oldDelete.remove();
+    };
+    const editMyNote = async () => {
+      const mine = notes.find((n) => n.user_id === me.id);
+      const value = await askText(t(mine ? "edit_note" : "add_note"), mine?.body || "", t("note_placeholder"), 60);
+      if (value === null) return;
+      try { await api.saveNote(value); notesUnavailable = false; paintNotes(await api.notes()); }
+      catch (error) { toast(error.message, "error"); }
+    };
+    $("[data-note-create]", page).onclick = editMyNote;
+    $(".notes-board", page)?.addEventListener("click", async (event) => {
+      if (event.target.closest("[data-note-edit]")) {
+        await editMyNote();
+      } else if (event.target.closest("[data-note-delete]")) {
+        if (!confirm(t("confirm_delete_note"))) return;
+        try { await api.deleteNote(); paintNotes(await api.notes()); }
+        catch (error) { toast(error.message, "error"); }
+      }
+    });
+
+    const updatePresence = (ids) => {
+      onlineIds = ids;
+      refreshConvs();
+      const peerStatus = $("[data-peer-presence]", page);
+      if (peerStatus && other) {
+        const active = onlineIds.has(other.id);
+        peerStatus.textContent = t(active ? "active_now" : "inactive");
+        peerStatus.classList.toggle("on", active);
+      }
+      paintNotes(notes);
+    };
+    const unsubPresence = api.subscribePresence(updatePresence);
+    const unsubNotes = api.subscribeNotes(() => {
+      api.notes().then((rows) => { notesUnavailable = false; paintNotes(rows); })
+        .catch((error) => toast(error.message, "error"));
+    });
 
     // ---------------------------------------------------------- crear grupo
     const peopleList = (rows) => rows.filter((u) => u.id !== me.id);
@@ -2400,6 +2513,20 @@
       $("[data-gcall]", page).onclick = () => {
         NexaCall.start({ api, me, group, t, toast, onEnd: refreshBadges });
       };
+      const bindJoinCall = () => {
+        $("[data-join-gcall]", page)?.addEventListener("click", () => {
+          NexaCall.start({ api, me, group, t, toast, onEnd: refreshBadges });
+        });
+      };
+      bindJoinCall();
+      unsubGroupCalls = api.subscribeGroupCalls(group.id, async () => {
+        const active = await api.activeGroupCall(group.id).catch(() => null);
+        const banner = $(".active-call-banner", page);
+        if (active && !banner) {
+          $("#chatLog", page)?.insertAdjacentHTML("beforebegin", `<div class="active-call-banner"><span>${t("group_call_active")}</span><button type="button" class="btn primary small" data-join-gcall>${t("join_call")}</button></div>`);
+          bindJoinCall();
+        } else if (!active && banner) banner.remove();
+      });
     }
     const dcall = $("[data-dcall]", page);
     if (dcall && other) {
@@ -2420,15 +2547,44 @@
     const scrollDown = () => { if (log) log.scrollTop = log.scrollHeight; };
     scrollDown();
     hydrateFiles(log);
+    const messageCache = new Map([...msgs, ...gmsgs].map((message) => [message.id, message]));
     const append = (m, render) => {
       if (!log || $(`[data-mid="${CSS.escape(m.id)}"]`, log)) return;
+      messageCache.set(m.id, m);
       $("#noMsgs", page)?.remove();
       log.insertAdjacentHTML("beforeend", render(m));
       hydrateFiles(log);
       scrollDown();
     };
+    if (log) log.addEventListener("click", async (event) => {
+      const edit = event.target.closest("[data-edit-msg]");
+      const remove = event.target.closest("[data-delete-msg]");
+      const messageId = (edit || remove)?.dataset[edit ? "editMsg" : "deleteMsg"];
+      if (!messageId) return;
+      const message = messageCache.get(messageId);
+      if (!message) return;
+      if (edit) {
+        const body = await askMessageText(t("edit_message"), message.body || "");
+        if (body === null || body === message.body) return;
+        try {
+          const updated = await api.editMessage(messageId, body);
+          const merged = { ...message, ...updated, sender: message.sender };
+          messageCache.set(messageId, merged);
+          const row = $(`[data-mid="${CSS.escape(messageId)}"]`, log);
+          if (row) row.outerHTML = group ? gMsgHtml(merged) : msgHtml(merged);
+        } catch (error) { toast(error.message, "error"); }
+      } else {
+        if (!confirm(t("confirm_delete_message"))) return;
+        try {
+          await api.deleteMessage(messageId);
+          messageCache.delete(messageId);
+          $(`[data-mid="${CSS.escape(messageId)}"]`, log)?.remove();
+        } catch (error) { toast(error.message, "error"); }
+      }
+    });
 
     const form = $("#chatForm", page);
+    let stopVoiceRecording = () => {};
     if (form) {
       const fileInput = $("[data-attachfile]", form);
       const chip = $("[data-attachchip]", form);
@@ -2463,6 +2619,77 @@
         });
       }
 
+      const emojiToggle = $("[data-emoji-toggle]", form);
+      const emojiPicker = $("[data-chat-emojis]", form);
+      if (emojiToggle && emojiPicker) {
+        emojiToggle.onclick = () => { emojiPicker.hidden = !emojiPicker.hidden; };
+        $$("[data-chat-emoji]", emojiPicker).forEach((button) => {
+          button.onclick = () => {
+            const start = form.elements.body.selectionStart;
+            const end = form.elements.body.selectionEnd;
+            form.elements.body.setRangeText(button.dataset.chatEmoji, start, end, "end");
+            form.elements.body.focus();
+            emojiPicker.hidden = true;
+          };
+        });
+      }
+
+      const voiceBtn = $("[data-voice]", form);
+      if (voiceBtn) {
+        let recorder = null;
+        let recordingStream = null;
+        let recordingParts = [];
+        voiceBtn.onclick = async () => {
+          if (recorder && recorder.state === "recording") {
+            recorder.stop();
+            voiceBtn.classList.remove("recording");
+            voiceBtn.setAttribute("aria-label", t("voice_note"));
+            voiceBtn.title = t("voice_note");
+            return;
+          }
+          if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+            toast(t("voice_unavailable"), "error");
+            return;
+          }
+          try {
+            recordingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            recordingParts = [];
+            const mimeType = typeof MediaRecorder.isTypeSupported === "function"
+              ? ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"]
+                .find((type) => MediaRecorder.isTypeSupported(type))
+              : "";
+            recorder = new MediaRecorder(recordingStream, mimeType ? { mimeType } : undefined);
+            recorder.ondataavailable = (event) => {
+              if (event.data.size) recordingParts.push(event.data);
+            };
+            recorder.onstop = () => {
+              recordingStream?.getTracks().forEach((track) => track.stop());
+              recordingStream = null;
+              if (!recordingParts.length) return;
+              const blob = new Blob(recordingParts, { type: recorder.mimeType || "audio/webm" });
+              const ext = blob.type.includes("ogg") ? "ogg" : blob.type.includes("mp4") ? "m4a" : "webm";
+              pendingFile = new File([blob], `voice-note.${ext}`, { type: blob.type });
+              paintChip();
+            };
+            recorder.start();
+            stopVoiceRecording = () => {
+              if (recorder?.state === "recording") recorder.stop();
+              else {
+                recordingStream?.getTracks().forEach((track) => track.stop());
+                recordingStream = null;
+              }
+            };
+            voiceBtn.classList.add("recording");
+            voiceBtn.setAttribute("aria-label", t("stop_recording"));
+            voiceBtn.title = t("stop_recording");
+          } catch (error) {
+            recordingStream?.getTracks().forEach((track) => track.stop());
+            recordingStream = null;
+            toast(error.message || t("voice_unavailable"), "error");
+          }
+        };
+      }
+
       form.elements.body.focus();
       form.onsubmit = async (e) => {
         e.preventDefault();
@@ -2490,20 +2717,60 @@
       };
     }
 
-    const unsub = api.subscribeMessages((m) => {
-      if (other && m.sender_id === other.id) {
-        append(m, msgHtml);
+    const applyRealtimeMessage = (event, render, inCurrentChat) => {
+      const m = event.message;
+      if (event.eventType === "DELETE") {
+        const id = event.old?.id;
+        if (id && log && inCurrentChat) {
+          messageCache.delete(id);
+          $(`[data-mid="${CSS.escape(id)}"]`, log)?.remove();
+        }
+        return;
+      }
+      if (!m?.id) return;
+      if (event.eventType === "UPDATE") {
+        if (log && inCurrentChat) {
+          const previous = messageCache.get(m.id) || {};
+          const merged = { ...previous, ...m };
+          messageCache.set(m.id, merged);
+          const row = $(`[data-mid="${CSS.escape(m.id)}"]`, log);
+          if (row) row.outerHTML = render(merged);
+        }
+        return;
+      }
+      if (inCurrentChat) append(m, render);
+      else {
+        toast(t("new_message"));
+        refreshBadges();
+        refreshConvs();
+      }
+    };
+    const unsub = api.subscribeMessages((event) => {
+      const m = event.message || event.old;
+      const inCurrentChat = Boolean(other && m && (
+        m.sender_id === other.id || m.receiver_id === other.id
+      ));
+      if (inCurrentChat && event.eventType === "INSERT" && m.sender_id === other.id) {
+        applyRealtimeMessage(event, msgHtml, true);
         api.markRead(other.id).then(refreshConvs).catch(() => {});
-      } else {
+      } else if (inCurrentChat) applyRealtimeMessage(event, msgHtml, true);
+      else if (event.eventType === "INSERT") {
         toast(t("new_message"));
         refreshBadges();
         refreshConvs();
       }
     });
     const groupIds = [...new Set([...groups.map((g) => g.id), ...(group ? [group.id] : [])])];
-    const unsubGroups = api.subscribeGroups(groupIds, (m) => {
+    const unsubGroups = api.subscribeGroups(groupIds, (event) => {
+      const m = event.message || event.old;
+      if (!m) return;
+      const current = Boolean(group && m.conversation_id === group.id);
+      if (event.eventType !== "INSERT") {
+        applyRealtimeMessage(event, gMsgHtml, current);
+        return;
+      }
       if (group && m.conversation_id === group.id) {
-        append(m, gMsgHtml);
+        applyRealtimeMessage(event, gMsgHtml, true);
         if (m.sender_id !== me.id) api.markGroupRead(group.id).then(refreshBadges).catch(() => {});
       } else {
         toast(t("new_message"));
@@ -2512,8 +2779,12 @@
       }
     });
     return () => {
+      stopVoiceRecording();
       unsub();
       unsubGroups();
+      unsubPresence();
+      unsubNotes();
+      unsubGroupCalls();
       if (window.__nexaCall) window.__nexaCall.close();
     };
   }

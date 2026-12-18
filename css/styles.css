@@ -296,10 +296,38 @@ body.authed .shell { display: block; }
 .msg.out { align-self: flex-end; justify-items: end; }
 .msg.out span { background: var(--grad); color: #fff; border-bottom-right-radius: 6px; }
 .chat-form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); }
+.chat-form { align-items: center; }
+.chat-form > input[name=body] { min-width: 0; flex: 1; }
+.msg-actions { display: flex; gap: 3px; opacity: .55; }
+.msg-actions button { display: grid; place-items: center; width: 26px; height: 24px; padding: 3px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; }
+.msg-actions button:hover { color: var(--text); background: rgba(255,255,255,.08); }
+.msg-actions .ic { width: 14px; height: 14px; }
+.msg:hover .msg-actions, .msg:focus-within .msg-actions { opacity: 1; }
+.chat-emoji-picker { position: absolute; z-index: 8; left: 10px; bottom: calc(100% + 6px); width: min(320px, calc(100vw - 32px)); max-height: 210px; overflow: auto; display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 8px 30px rgba(0,0,0,.4); }
+.chat-emoji-picker[hidden] { display: none; }
+.chat-emoji-picker button { height: 38px; border: 0; border-radius: 8px; background: transparent; font-size: 22px; cursor: pointer; }
+.chat-emoji-picker button:hover { background: var(--panel-2); }
+.chat-form [data-voice].recording { color: #fff; background: var(--like); animation: pop .7s infinite; }
+.presence-avatar { position: relative; display: inline-flex; flex: none; }
+.presence-dot { position: absolute; right: 0; bottom: 0; width: 11px; height: 11px; border: 2px solid var(--panel); border-radius: 50%; background: var(--ok); }
+.presence-label { color: var(--ok); font-style: normal; }
+.peer-presence { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.peer-presence.on { color: var(--ok); }
+.notes-board { margin-top: 10px; padding: 10px 8px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.025); }
+.notes-board > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.notes-board .btn { min-height: 28px; padding: 0 9px; font-size: 11px; }
+.notes-list { display: flex; gap: 12px; overflow-x: auto; padding: 10px 2px 4px; }
+.note-card { position: relative; display: grid; justify-items: center; gap: 4px; min-width: 62px; max-width: 100px; text-align: center; }
+.note-bubble { display: -webkit-box; max-width: 90px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; padding: 5px 7px; border-radius: 10px; background: #252b40; color: var(--text); font-size: 10px; overflow-wrap: anywhere; }
+.note-card .small { max-width: 62px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.note-edit { position: absolute; top: 0; right: 0; width: 20px; height: 20px; border: 1px solid var(--panel); border-radius: 50%; background: var(--accent); color: #fff; cursor: pointer; }
+.note-edit .ic { width: 12px; height: 12px; }
+.active-call-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: rgba(84,214,155,.08); color: var(--ok); font-size: 13px; }
 .chat-empty { margin: auto; display: grid; justify-items: center; gap: 10px; text-align: center; padding: 20px; }
 .chat-empty .ic { color: var(--accent); }
 .conv-tools { padding: 0 12px 8px; }
 .conv-tools .btn { width: 100%; justify-content: center; gap: 8px; }
+.conv-tools .notes-board .btn { width: auto; }
 .side-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); padding: 10px 10px 4px; }
 .gavatar { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex: none; background: linear-gradient(135deg, #4b8fff, #8b7cff); color: #fff; }
 .gavatar .ic { width: 22px; height: 22px; }

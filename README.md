@@ -14,7 +14,9 @@ NEXA es una red social con identidad propia, inspirada en Instagram. Está hecha
 | Destacados | Historias guardadas en el perfil, respetando la audiencia original de cada historia |
 | Archivo | Todas tus historias con sus vistas, para destacarlas o eliminarlas |
 | Reels | Videos verticales con reproducción automática al desplazarte |
-| Mensajes | Chat privado entre usuarios, en tiempo real con Supabase |
+| Mensajes | Chat privado y de grupo, en tiempo real, con edición y eliminación de mensajes, emojis, archivos y notas de voz |
+| Notas | Mensajes breves que duran 24 horas y se comparten entre seguidores mutuos |
+| Presencia y llamadas | Indicador de actividad en el chat y opción para unirse a llamadas grupales activas |
 | Me gusta y comentarios | Botón de me gusta (o doble toque en la foto) y comentarios |
 | Buscar | Personas por usuario o nombre, publicaciones por descripción y sección Explorar |
 | Notificaciones | Nuevos seguidores, me gusta y comentarios, con contador de no leídas |
@@ -49,6 +51,9 @@ Hay que aplicar los archivos de `supabase/migrations` en orden. Ninguno borra da
 15. [`2026121615_channel_email_outbox.sql`](supabase/migrations/2026121615_channel_email_outbox.sql) crea la cola `channel_email_outbox`: una fila por suscriptor y publicación, privada para el cliente (solo `service_role`), y hace que `process_channel_post()` la llene al publicar.
 16. [`2026121616_direct_calls.sql`](supabase/migrations/2026121616_direct_calls.sql) añade las llamadas directas uno a uno: `direct_calls` (quien llama, quien recibe, estado y fin) y `direct_call_signals` para la señalización. Solo los dos participantes leen y escriben, y el aviso `direct_call` llega a quien recibe.
 17. [`2026121701_chat_attachments.sql`](supabase/migrations/2026121701_chat_attachments.sql) añade las columnas de adjunto a `messages` (`attachment_path`, `attachment_type`, `attachment_name`, `attachment_mime`, `attachment_bytes`), permite el cuerpo vacío solo cuando hay adjunto y crea el bucket privado `chat` con RLS: solo los dos participantes de un chat directo o los miembros del grupo pueden subir y firmar sus archivos.
+18. [`2026121702_turn_settings.sql`](supabase/migrations/2026121702_turn_settings.sql) guarda las credenciales TURN del servidor fuera del frontend y solo permite su lectura a las funciones de servicio.
+19. [`2026121703_username_taken.sql`](supabase/migrations/2026121703_username_taken.sql) añade una función para comprobar nombres de usuario disponibles sin exponer perfiles.
+20. [`2026121802_notes_presence_message_actions.sql`](supabase/migrations/2026121802_notes_presence_message_actions.sql) añade Notas de 24 horas visibles para seguidores mutuos, permisos protegidos para editar y borrar mensajes propios, limpieza segura de adjuntos borrados, publicación en tiempo real y exclusión mutua de llamadas activas por grupo.
 
 ```bash
 # con la CLI de Supabase, desde la raíz del repositorio
@@ -68,6 +73,8 @@ Los mensajes directos y de grupo aceptan una foto, un video, un audio o un archi
 - `g/<conversation_id>/archivo`: chat del grupo, válido mientras se sea miembro.
 
 Nadie sin sesión puede leer esos archivos y el enlace caduca. Para que funcione hay que aplicar la migración 17, que crea el bucket `chat`.
+
+En Mensajes también se puede grabar una nota de voz (requiere permiso de micrófono y una conexión HTTPS), insertar emojis desde el selector y editar o eliminar mensajes enviados por la cuenta actual. Los adjuntos de audio se muestran con controles de reproducción; GIF, imágenes, videos y otros archivos siguen usando el selector de adjuntos.
 
 ## Música de Spotify y YouTube en las historias
 
