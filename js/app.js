@@ -509,6 +509,16 @@
     return "";
   }
 
+  function musicPreviewUrl(m) {
+    if (!m || typeof m.preview_url !== "string") return "";
+    try {
+      const url = new URL(m.preview_url, window.location.href);
+      return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+    } catch (_e) {
+      return "";
+    }
+  }
+
   function musicLinkTrack(provider, provider_type, provider_track_id) {
     return {
       provider, provider_type, provider_track_id,
@@ -707,9 +717,8 @@
                 : `<img class="story-media" src="${esc(src)}" alt="${esc(t("story_by", { u: g.user.username }))}">`}
             <div class="story-ovs">${overlayHtml(st.overlays)}</div>
             ${musicChip(st.music)}
-            ${st.music && musicEmbedUrl(st.music)
-              ? `<div class="story-player" data-player hidden></div>`
-              : ""}
+            ${st.music ? `<button class="story-music-play" type="button" data-music-play aria-label="Reproducir música">${icon("play")}<span>Reproducir</span></button>` : ""}
+            ${st.music ? `<div class="story-player" data-player hidden></div>` : ""}
             ${cf ? `<span class="cf-watermark">${icon("star")}${esc(t("aud_close_friends"))}</span>` : ""}
           </div>
           <button class="story-nav prev" type="button" aria-label="${t("prev")}"></button>
@@ -753,13 +762,17 @@
         schedule(5000);
       }
 
-      if (st.music && st.music.preview_url) {
+      const previewUrl = musicPreviewUrl(st.music);
+      if (previewUrl) {
         try {
-          audio = new Audio(st.music.preview_url);
+          audio = new Audio(previewUrl);
           audio.loop = true;
           audio.muted = muted;
+          audio.preload = "auto";
           if (st.music.start_seconds) audio.currentTime = Number(st.music.start_seconds) || 0;
-          audio.play().catch(() => {});
+          audio.play().catch(() => {
+            // The native player remains available after a user opens the Story.
+          });
         } catch (e) { audio = null; }
       }
 
@@ -791,6 +804,7 @@
 
       const chipEl = $(".music-chip", dlg);
       const playerEl = $("[data-player]", dlg);
+      const playBtn = $("[data-music-play]", dlg);
       if (chipEl && playerEl) {
         chipEl.classList.add("ext");
         chipEl.setAttribute("role", "button");
@@ -799,16 +813,36 @@
         const togglePlayer = (e) => {
           if (e) e.stopPropagation();
           if (playerEl.hidden) {
-            playerEl.innerHTML = `<iframe src="${esc(musicEmbedUrl(st.music))}" title="${esc(st.music.title || musicProviderLabel(st.music))}" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
-            playerEl.classList.toggle("sp", st.music.provider === "spotify");
+            const preview = musicPreviewUrl(st.music);
+            if (preview) {
+              if (audio) audio.pause();
+              playerEl.classList.remove("sp");
+              playerEl.innerHTML = `<audio class="nexa-story-audio" controls autoplay preload="metadata" src="${esc(preview)}"></audio>`;
+              const previewPlayer = $("audio", playerEl);
+              if (previewPlayer) {
+                previewPlayer.muted = muted;
+                const start = Number(st.music.start_seconds) || 0;
+                previewPlayer.addEventListener("loadedmetadata", () => {
+                  if (start > 0) previewPlayer.currentTime = start;
+                }, { once: true });
+                previewPlayer.play().catch(() => {});
+              }
+            } else {
+              const embedUrl = musicEmbedUrl(st.music);
+              if (!embedUrl) return;
+              playerEl.innerHTML = `<iframe src="${esc(embedUrl)}" title="${esc(st.music.title || musicProviderLabel(st.music))}" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
+              playerEl.classList.toggle("sp", st.music.provider === "spotify");
+            }
             playerEl.hidden = false;
             musicOpen = true;
             pause();
+            if (playBtn) playBtn.innerHTML = `${icon("close")}<span>Cerrar</span>`;
           } else {
             playerEl.innerHTML = "";
             playerEl.hidden = true;
             playerEl.classList.remove("sp");
             musicOpen = false;
+            if (playBtn) playBtn.innerHTML = `${icon("play")}<span>Reproducir</span>`;
             resume();
           }
         };
@@ -818,6 +852,11 @@
         chipEl.addEventListener("keydown", (e) => {
           if (e.key === "Enter" || e.key === " ") { e.preventDefault(); togglePlayer(e); }
         });
+        if (playBtn) {
+          playBtn.addEventListener("pointerdown", stopIt);
+          playBtn.addEventListener("pointerup", stopIt);
+          playBtn.onclick = togglePlayer;
+        }
         playerEl.addEventListener("pointerdown", stopIt);
         playerEl.addEventListener("pointerup", stopIt);
       }
