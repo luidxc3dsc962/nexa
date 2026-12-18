@@ -555,6 +555,22 @@
       const m = u.pathname.match(/\/(shorts|embed|live)\/([A-Za-z0-9_-]{6,})/);
       if (m) return musicLinkTrack("youtube", "video", m[2]);
     }
+    if (/\.(mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i.test(u.pathname)) {
+      let file = u.pathname.split("/").pop() || "audio";
+      try { file = decodeURIComponent(file); } catch (_e) { /* conserva el nombre escapado */ }
+      return {
+        provider: "direct",
+        provider_type: "audio",
+        provider_track_id: "",
+        title: file.replace(/\.[^.]+$/, "") || "Audio externo",
+        artist: "",
+        artwork_url: "",
+        preview_url: u.href,
+        start_seconds: 0,
+        duration_seconds: null,
+        license: "Enlace de audio",
+      };
+    }
     return null;
   }
 
@@ -825,11 +841,21 @@
                 previewPlayer.addEventListener("loadedmetadata", () => {
                   if (start > 0) previewPlayer.currentTime = start;
                 }, { once: true });
+                previewPlayer.addEventListener("error", () => {
+                  playerEl.insertAdjacentHTML("beforeend", `<p class="music-error">${esc(t("music_playback_error"))}</p>`);
+                }, { once: true });
                 previewPlayer.play().catch(() => {});
               }
             } else {
               const embedUrl = musicEmbedUrl(st.music);
-              if (!embedUrl) return;
+              if (!embedUrl) {
+                playerEl.innerHTML = `<p class="music-error">${esc(t("music_source_error"))}</p>`;
+                playerEl.hidden = false;
+                musicOpen = true;
+                pause();
+                if (playBtn) playBtn.innerHTML = `${icon("close")}<span>Cerrar</span>`;
+                return;
+              }
               playerEl.innerHTML = `<iframe src="${esc(embedUrl)}" title="${esc(st.music.title || musicProviderLabel(st.music))}" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
               playerEl.classList.toggle("sp", st.music.provider === "spotify");
             }
@@ -957,6 +983,11 @@
       <div class="dlg-head"><h2>${t("music_pick")}</h2>
         <button type="button" class="icon-btn" data-x aria-label="${t("close")}">${icon("close")}</button></div>
       <div class="dlg-body">
+        <label class="btn ghost small music-upload">
+          ${icon("music")}<span>${t("music_upload")}</span>
+          <input id="musicFile" type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" aria-label="${t("music_upload")}">
+        </label>
+        <p class="muted small">${t("music_upload_hint")}</p>
         <div class="music-link">
           <input class="input" id="mlink" type="url" placeholder="${t("music_link_ph")}" aria-label="${t("music_link_ph")}" autocomplete="off">
           <button class="btn ghost small" type="button" data-mlink>${t("music_link_add")}</button>
@@ -980,6 +1011,7 @@
         artwork_url: m.artwork_url || "", preview_url: m.preview_url || "",
         start_seconds: Number(m.start_seconds) || 0, duration_seconds: m.duration_seconds || null,
         license: m.license || "", territories: m.territories || [], lyrics: m.lyrics || null,
+        upload_file: m.upload_file || null,
       });
     };
 
@@ -1023,6 +1055,25 @@
     $("[data-mlink]", dlg).onclick = addLink;
     $("#mlink", dlg).addEventListener("keydown", (e) => {
       if (e.key === "Enter") { e.preventDefault(); addLink(); }
+    });
+    $("#musicFile", dlg).addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const audioFile = file.type.startsWith("audio/") ||
+        /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i.test(file.name);
+      if (!audioFile || file.size > 15 * 1024 * 1024) {
+        err.textContent = file.size > 15 * 1024 * 1024 ? t("music_upload_size") : t("music_upload_type");
+        e.target.value = "";
+        return;
+      }
+      pick({
+        provider: "upload",
+        provider_type: "audio",
+        title: file.name.replace(/\.[^.]+$/, ""),
+        artist: "Audio propio",
+        license: "Subido por el usuario",
+        upload_file: file,
+      });
     });
 
     let timer = null;

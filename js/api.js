@@ -205,9 +205,12 @@
     // Las historias restringidas viven en un bucket privado: se leen con
     // enlaces firmados de corta duración y RLS decide quién puede firmarlos.
     async function signStories(rows) {
-      const list = rows.filter((r) => r && r.storage_path);
+      const list = rows.filter((r) => r && (r.storage_path || r.music?.audio_storage_path));
       if (!list.length) return rows.map((r) => (r ? { ...r, src: r.media_url } : r));
-      const paths = [...new Set(list.map((r) => r.storage_path))];
+      const paths = [...new Set(list.flatMap((r) => [
+        r.storage_path,
+        r.music?.audio_storage_path,
+      ]).filter(Boolean))];
       const map = new Map();
       try {
         const res = await sb.storage.from("stories").createSignedUrls(paths, 3600);
@@ -215,7 +218,41 @@
           for (const d of res.data) if (d.signedUrl) map.set(d.path, d.signedUrl);
         }
       } catch (e) { /* sin enlace: la historia no se muestra */ }
-      return rows.map((r) => (r ? { ...r, src: r.storage_path ? (map.get(r.storage_path) || "") : r.media_url } : r));
+      return rows.map((r) => {
+        if (!r) return r;
+        const music = r.music && r.music.audio_storage_path
+          ? { ...r.music, preview_url: map.get(r.music.audio_storage_path) || "" }
+          : r.music;
+        return {
+          ...r,
+          music,
+          src: r.storage_path ? (map.get(r.storage_path) || "") : r.media_url,
+        };
+      });
+    }
+
+    function musicMetadata(music) {
+      if (!music) return null;
+      const metadata = { ...music };
+      delete metadata.upload_file;
+      return metadata;
+    }
+
+    async function uploadStoryMusic(storyId, music) {
+      const file = music && music.upload_file;
+      if (!file) return musicMetadata(music);
+      const audioFile = file.type.startsWith("audio/") ||
+        /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i.test(file.name);
+      if (!audioFile || file.size > 15 * 1024 * 1024) {
+        throw new Error(T(file.size > 15 * 1024 * 1024 ? "music_upload_size" : "music_upload_type"));
+      }
+      const ext = ((file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "")) || "audio";
+      const path = `${storyId}/music.${ext}`;
+      const result = await sb.storage.from("stories").upload(path, file, {
+        contentType: file.type || undefined,
+      });
+      if (result.error) throw new Error(result.error.message);
+      return { ...musicMetadata(music), audio_storage_path: path };
     }
 
     async function followingIds(id = uid()) {
@@ -392,11 +429,22 @@
         const aud = ["public", "followers", "close_friends", "custom"].includes(audience) ? audience : "followers";
         const base = {
           user_id: uid(), media_type, audience: aud,
-          music: music || null, overlays: Array.isArray(overlays) ? overlays.slice(0, 40) : [],
+          music: musicMetadata(music), overlays: Array.isArray(overlays) ? overlays.slice(0, 40) : [],
         };
         if (aud === "public") {
           const media_url = await upload(file, "stories");
           const row = ok(await sb.from("stories").insert({ ...base, media_url }).select("id").single());
+          if (music?.upload_file) {
+            try {
+              const savedMusic = await uploadStoryMusic(row.id, music);
+              ok(await sb.from("stories").update({ music: savedMusic }).eq("id", row.id));
+            } catch (error) {
+              const musicExt = ((music.upload_file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "")) || "audio";
+              await sb.storage.from("stories").remove([`${row.id}/music.${musicExt}`]);
+              await sb.from("stories").delete().eq("id", row.id);
+              throw error;
+            }
+          }
           return row.id;
         }
         // Audiencia restringida: primero la fila (para el control de acceso),
@@ -410,6 +458,17 @@
           throw new Error(up.error.message);
         }
         ok(await sb.from("stories").update({ storage_path: path }).eq("id", row.id));
+        if (music?.upload_file) {
+          try {
+            const savedMusic = await uploadStoryMusic(row.id, music);
+            ok(await sb.from("stories").update({ music: savedMusic }).eq("id", row.id));
+          } catch (error) {
+            const musicExt = ((music.upload_file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "")) || "audio";
+            await sb.storage.from("stories").remove([path, `${row.id}/music.${musicExt}`]);
+            await sb.from("stories").delete().eq("id", row.id);
+            throw error;
+          }
+        }
         if (aud === "custom" && audienceIds.length) {
           ok(await sb.from("story_audience").insert(
             audienceIds.filter((id) => id !== uid()).map((id) => ({ story_id: row.id, user_id: id }))));
@@ -430,9 +489,10 @@
         return signStories(rows);
       },
       async deleteStory(id) {
-        const r = ok(await sb.from("stories").select("storage_path").eq("id", id).eq("user_id", uid()).maybeSingle());
+        const r = ok(await sb.from("stories").select("storage_path,music").eq("id", id).eq("user_id", uid()).maybeSingle());
+        const paths = [r?.storage_path, r?.music?.audio_storage_path].filter(Boolean);
+        if (paths.length) await sb.storage.from("stories").remove(paths);
         ok(await sb.from("stories").delete().eq("id", id).eq("user_id", uid()));
-        if (r && r.storage_path) await sb.storage.from("stories").remove([r.storage_path]);
       },
       async markStoryView(storyId) {
         const r = await sb.from("story_views").insert({ story_id: storyId, viewer_id: uid() });
@@ -1267,9 +1327,17 @@
         const media_type = checkFile(file, DEMO_MAX_MB);
         const id = uuid();
         const aud = ["public", "followers", "close_friends", "custom"].includes(audience) ? audience : "followers";
+        const savedMusic = music ? { ...music } : null;
+        if (savedMusic?.upload_file) {
+          if (savedMusic.upload_file.size > 1024 * 1024) {
+            throw new Error(T("music_upload_demo_size"));
+          }
+          savedMusic.preview_url = await fileToDataUrl(savedMusic.upload_file);
+          delete savedMusic.upload_file;
+        }
         s.stories.push({
           id, user_id: uid(), media_url: await fileToDataUrl(file), media_type,
-          audience: aud, music: music || null, overlays: Array.isArray(overlays) ? overlays : [],
+          audience: aud, music: savedMusic, overlays: Array.isArray(overlays) ? overlays : [],
           created_at: now(), expires_at: new Date(Date.now() + DAY).toISOString(),
         });
         if (aud === "custom" && audienceIds.length) {
