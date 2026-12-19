@@ -56,6 +56,7 @@
       video: true,
       retry: new Map(),
       joinTimer: null,
+      beat: null,
     };
     const peerName = new Map();
     state.earlyIce = new Map();
@@ -80,7 +81,8 @@
         <header class="live-head">
           <span class="live-flag">${t("live")}</span>
           <div class="live-meta"><strong>${esc(live.title || t("live"))}</strong>
-            <span class="muted small">${esc(hostName)} · <span data-live-count>${esc(t("live_connecting"))}</span></span></div>
+            <span class="muted small">${esc(hostName)} · <span data-live-count>${esc(t("live_connecting"))}</span></span>
+            <span class="muted small" data-live-watchers></span></div>
           <button type="button" class="icon-btn" data-live-close aria-label="${esc(t("close"))}">${icon("close")}</button>
         </header>
         <div class="live-stage" data-live-stage>
@@ -123,6 +125,15 @@
         : t("live_viewers", { n: n ? 1 : 0 });
     };
 
+    // Quien transmite ve en todo momento los nombres de quienes están mirando.
+    function updateWatchers() {
+      if (!isHost) return;
+      const el = overlay.querySelector("[data-live-watchers]");
+      if (!el) return;
+      const names = [...state.peers.keys()].map((id) => peerName.get(id)).filter(Boolean);
+      el.textContent = names.length ? t("live_watching", { names: names.join(", ") }) : "";
+    }
+
     function localTile() {
       const tile = node("div", "live-tile self");
       tile.dataset.peer = me.id;
@@ -162,6 +173,7 @@
       if (early) { entry.pending.push(...early); state.earlyIce.delete(id); }
       addTile(id, peerName.get(id));
       if (state.local) for (const track of state.local.getTracks()) pc.addTrack(track, state.local);
+      updateWatchers();
       pc.onicecandidate = (e) => {
         if (e.candidate) send("ice", { to: id, candidate: e.candidate.toJSON() });
       };
@@ -180,6 +192,12 @@
       };
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "connected") { state.retry.delete(id); hideHint(); }
+        if (["failed", "closed"].includes(pc.connectionState)) {
+          state.peers.delete(id);
+          stage.querySelector(`[data-peer="${id}"]`)?.remove();
+          state.retry.delete(id);
+        }
+        updateWatchers();
         setCount();
       };
       return entry;
@@ -230,6 +248,10 @@
       const fromId = sig.sender_id;
       if (payload.name) peerName.set(fromId, payload.name);
 
+      if (sig.kind === "here") {
+        updateWatchers();
+        return;
+      }
       if (sig.kind === "join") {
         // Quien transmite ofrece a cada persona que entra; así quien mira no
         // necesita publicar cámara para recibir la señal.
@@ -278,6 +300,7 @@
         const entry = state.peers.get(fromId);
         if (entry) { try { entry.pc.close(); } catch (e) { /* ya cerrada */ } state.peers.delete(fromId); }
         stage.querySelector(`[data-peer="${fromId}"]`)?.remove();
+        updateWatchers();
         setCount();
         return;
       }
@@ -293,6 +316,7 @@
       if (state.unsub) { try { state.unsub(); } catch (e) { /* canal ya cerrado */ } }
       if (state.poll) clearInterval(state.poll);
       if (state.joinTimer) { clearInterval(state.joinTimer); state.joinTimer = null; }
+      if (state.beat) { clearInterval(state.beat); state.beat = null; }
       for (const entry of state.peers.values()) { try { entry.pc.close(); } catch (e) { /* ya cerrada */ } }
       state.peers.clear();
       if (state.local) for (const track of state.local.getTracks()) track.stop();
@@ -365,6 +389,9 @@
         joinTries += 1;
         send("join", { name: me.username });
       }, 3000);
+      // Aviso periódico de que sigue mirando, para que la lista no se quede
+      // con nombres de gente que ya se fue.
+      state.beat = setInterval(() => { if (!state.closed) send("here", { name: me.username }); }, 20000);
       setCount();
     })();
 
