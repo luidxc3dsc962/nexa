@@ -511,6 +511,18 @@
     return "";
   }
 
+  // Enlace público de la canción, para abrirla cuando no hay vista previa.
+  function musicOpenUrl(m) {
+    if (!m || !m.provider_track_id) return "";
+    if (m.provider === "spotify") {
+      const kind = ["track", "album", "playlist", "episode", "artist", "show"].includes(m.provider_type)
+        ? m.provider_type : "track";
+      return `https://open.spotify.com/${kind}/${encodeURIComponent(m.provider_track_id)}`;
+    }
+    if (m.provider === "youtube") return `https://youtu.be/${encodeURIComponent(m.provider_track_id)}`;
+    return "";
+  }
+
   function musicPreviewUrl(m) {
     if (!m || typeof m.preview_url !== "string") return "";
     try {
@@ -921,8 +933,8 @@
           const title = await askText(t("highlight_title"), t("highlight"), t("highlight"));
           if (!title) return;
           try {
-            await api.createHighlight({ title, storyIds: [st.id] });
-            toast(t("highlight_saved"));
+            const res = await api.saveStoryHighlight({ title, storyIds: [st.id] });
+            toast(t(res.created ? "highlight_saved" : (res.added ? "highlight_added" : "highlight_already")));
           } catch (ex) { toast(ex.message, "error"); }
         };
       }
@@ -979,6 +991,77 @@
     });
   }
 
+  // Reproductor sencillo para la música de una nota.
+  let noteAudio = null;
+  function playNotePreview(src) {
+    if (!src) return;
+    if (noteAudio && noteAudio.src === src) {
+      if (noteAudio.paused) noteAudio.play().catch(() => toast(t("music_playback_error"), "error"));
+      else noteAudio.pause();
+      return;
+    }
+    if (noteAudio) noteAudio.pause();
+    noteAudio = new Audio(src);
+    noteAudio.play().catch(() => toast(t("music_playback_error"), "error"));
+  }
+
+  // Compositor de nota: texto corto y, si quieres, una canción.
+  function openNoteEditor(mine) {
+    const dlg = document.createElement("dialog");
+    dlg.className = "dialog";
+    document.body.appendChild(dlg);
+    return new Promise((resolve) => {
+      let music = (mine && mine.music) || null;
+      let done = false;
+      const finish = (value) => {
+        if (done) return;
+        done = true;
+        try { dlg.close(); } catch (_e) { /* ya cerrado */ }
+        dlg.remove();
+        resolve(value);
+      };
+      dlg.innerHTML = `
+        <form class="dlg-form">
+          <div class="dlg-head"><h2>${esc(t(mine ? "edit_note" : "add_note"))}</h2>
+            <button type="button" class="icon-btn" data-x aria-label="${t("close")}">${icon("close")}</button></div>
+          <div class="dlg-body stack">
+            <label class="field"><span>${t("note_label")}</span>
+              <input class="input" name="body" maxlength="60" value="${esc((mine && mine.body) || "")}" placeholder="${esc(t("note_placeholder"))}" autocomplete="off"></label>
+            <div class="note-music-row" data-notemusic></div>
+            <button class="btn ghost small" type="button" data-notemusic-add>${icon("music")}${t("note_add_music")}</button>
+            <p class="form-error" role="alert"></p>
+            <div class="row"><button class="btn primary" type="submit">${t("save")}</button></div>
+          </div>
+        </form>`;
+      const paintMusic = () => {
+        const box = $("[data-notemusic]", dlg);
+        const add = $("[data-notemusic-add]", dlg);
+        if (!box) return;
+        box.innerHTML = music
+          ? `<span class="music-chip">${musicChipInner(music)}</span>
+             <button class="icon-btn" type="button" data-notemusic-del aria-label="${t("remove_music")}">${icon("close")}</button>`
+          : "";
+        if (add) add.hidden = !!music;
+        const del = $("[data-notemusic-del]", dlg);
+        if (del) del.onclick = () => { music = null; paintMusic(); };
+      };
+      const add = $("[data-notemusic-add]", dlg);
+      if (add) add.onclick = () => openMusicPicker((m) => { music = m; paintMusic(); }, { upload: false });
+      $("[data-x]", dlg).onclick = () => finish(null);
+      dlg.onclose = () => finish(null);
+      $("form", dlg).onsubmit = (event) => {
+        event.preventDefault();
+        const body = ($("input[name=body]", dlg)?.value || "").trim();
+        const err = $(".form-error", dlg);
+        if (!body) { if (err) err.textContent = t("note_empty"); return; }
+        finish({ body, music });
+      };
+      paintMusic();
+      dlg.showModal();
+      setTimeout(() => $("input[name=body]", dlg)?.focus(), 40);
+    });
+  }
+
   function askMessageText(title, value = "") {
     const dlg = $("#listDialog");
     return new Promise((resolve) => {
@@ -1009,17 +1092,18 @@
     });
   }
 
-  function openMusicPicker(cb) {
+  function openMusicPicker(cb, opts = {}) {
+    const allowUpload = opts.upload !== false;
     const dlg = $("#listDialog");
     dlg.innerHTML = `
       <div class="dlg-head"><h2>${t("music_pick")}</h2>
         <button type="button" class="icon-btn" data-x aria-label="${t("close")}">${icon("close")}</button></div>
       <div class="dlg-body">
-        <label class="btn ghost small music-upload">
+        <label class="btn ghost small music-upload"${allowUpload ? "" : " hidden"}>
           ${icon("music")}<span>${t("music_upload")}</span>
           <input id="musicFile" type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" aria-label="${t("music_upload")}">
         </label>
-        <p class="muted small">${t("music_upload_hint")}</p>
+        <p class="muted small"${allowUpload ? "" : " hidden"}>${t("music_upload_hint")}</p>
         <div class="music-link">
           <input class="input" id="mlink" type="url" placeholder="${t("music_link_ph")}" aria-label="${t("music_link_ph")}" autocomplete="off">
           <button class="btn ghost small" type="button" data-mlink>${t("music_link_add")}</button>
@@ -1128,6 +1212,7 @@
   function openStoryEditor(presetFile) {
     const dlg = $("#editorDialog");
     let file = presetFile || null;
+    let extraFiles = [];
     let mediaType = file ? (file.type.startsWith("video/") ? "video" : "image") : null;
     let overlays = [];
     let sel = -1;
@@ -1161,7 +1246,7 @@
           <label class="ed-empty" id="edEmpty">
             ${icon("camera", "big")}<strong>${t("choose_media")}</strong>
             <span class="muted small">${t("hint_story")}</span>
-            <input type="file" accept="image/*,video/*" id="edFile" hidden>
+            <input type="file" accept="image/*,video/*" id="edFile" multiple hidden>
           </label>
         </div>
         <div class="ed-toolbar" id="edTools" hidden>
@@ -1171,6 +1256,7 @@
           <button type="button" data-tool="music">${icon("music")}<span>${t("music")}</span></button>
           <button type="button" data-tool="rotate">${icon("rotate")}<span>${t("rotate")}</span></button>
         </div>
+        <p class="muted small ed-batch" id="edBatch" hidden></p>
         <div class="ed-textbar" id="edTextbar" hidden>
           <input class="input" id="edTextInput" maxlength="120" placeholder="${t("text_ph")}" aria-label="${t("add_text")}">
           <div class="swatches">${TEXT_COLORS.map((c) => `<button type="button" class="swatch" data-color="${c}" style="background:${c}" aria-label="${c}"></button>`).join("")}</div>
@@ -1279,7 +1365,24 @@
       if (m) m.style.transform = `rotate(${rot}deg)`;
     }
 
-    const onFile = (e) => setMedia(e.target.files[0]);
+    const paintBatch = () => {
+      const note = $("#edBatch", dlg);
+      if (!note) return;
+      const total = 1 + extraFiles.length;
+      note.hidden = total < 2;
+      note.textContent = total > 1 ? t("stories_batch", { n: total }) : "";
+    };
+    const onFile = (e) => {
+      const picked = Array.from(e.target.files || []);
+      e.target.value = "";
+      if (!picked.length) return;
+      const usable = picked.filter((f) => /^image\/|^video\//.test(f.type) && f.size <= 50 * 1024 * 1024);
+      if (!usable.length) { toast(t("e_only_media"), "error"); return; }
+      if (usable.length !== picked.length) toast(t("e_only_media"), "error");
+      extraFiles = usable.length > 1 ? usable.slice(1) : [];
+      setMedia(usable[0]);
+      paintBatch();
+    };
     $("#edFile", dlg).onchange = onFile;
 
     $("[data-x]", dlg).onclick = () => dlg.close();
@@ -1519,12 +1622,15 @@
       btn.disabled = true;
       btn.textContent = t("uploading");
       try {
-        await api.createStory({
-          file, audience, music,
-          overlays: overlays.map((o) => ({ ...o })),
-          audienceIds: [...customIds],
-        });
-        toast(t("story_posted"));
+        const batch = [file, ...extraFiles];
+        for (let i = 0; i < batch.length; i += 1) {
+          await api.createStory({
+            file: batch[i], audience, music,
+            overlays: i === 0 ? overlays.map((o) => ({ ...o })) : [],
+            audienceIds: [...customIds],
+          });
+        }
+        toast(batch.length > 1 ? t("stories_posted", { n: batch.length }) : t("story_posted"));
         dlg.close();
         go("#/");
       } catch (ex) {
@@ -2190,6 +2296,7 @@
         return `<div class="note-card ${owner ? "mine" : ""}">
           <span class="presence-avatar">${avatar(profile, "sm")}${onlineIds.has(note.user_id) ? '<i class="presence-dot"></i>' : ""}</span>
           <span class="note-bubble">${esc(note.body)}</span>
+          ${note.music ? `<button type="button" class="note-music" data-note-play="${esc(note.user_id)}" aria-label="${esc(t("music"))}: ${esc(note.music.title || "")}">${musicChipInner(note.music)}</button>` : ""}
           <strong class="small">${owner ? t("you") : esc(profile.username || t("someone"))}</strong>
           ${owner ? `<button type="button" class="note-edit" data-note-edit>${icon("pen")}</button>` : ""}
         </div>`;
@@ -2207,13 +2314,15 @@
     const groupPane = group ? `
       <header class="chat-head">
         <a class="icon-btn back" href="#/messages" aria-label="${t("back")}">${icon("back")}</a>
-        <span class="gavatar sm">${icon("users")}</span>
+        <span class="gavatar sm">${group.avatar_url ? `<img src="${esc(group.avatar_url)}" alt="">` : icon("users")}</span>
         <div class="chat-head-meta"><strong>${esc(group.title)}</strong>
           <span class="muted small" id="gCount">${t("group_member_count", { n: group.members.length })}</span></div>
         <div class="chat-head-actions">
           <button type="button" class="icon-btn" data-gcall aria-label="${t("call_group")}" title="${t("call_group")}">${icon("phone")}</button>
           <button type="button" class="icon-btn" data-gmembers aria-label="${t("members")}" title="${t("members")}" aria-expanded="false">${icon("users")}</button>
-          ${group.myRole === "owner" ? `<button type="button" class="icon-btn" data-grename aria-label="${t("rename_group")}" title="${t("rename_group")}">${icon("pen")}</button>
+          ${group.myRole === "owner" ? `<button type="button" class="icon-btn" data-gphoto-btn aria-label="${t("group_photo")}" title="${t("group_photo")}">${icon("camera")}</button>
+          <input type="file" accept="image/*" hidden data-gphoto>
+          <button type="button" class="icon-btn" data-grename aria-label="${t("rename_group")}" title="${t("rename_group")}">${icon("pen")}</button>
           <button type="button" class="icon-btn danger" data-gdelete aria-label="${t("delete_group")}" title="${t("delete_group")}">${icon("trash")}</button>` : ""}
           <button type="button" class="icon-btn" data-gleave aria-label="${t("leave_group")}" title="${t("leave_group")}">${icon("logout")}</button>
         </div>
@@ -2304,14 +2413,23 @@
     };
     const editMyNote = async () => {
       const mine = notes.find((n) => n.user_id === me.id);
-      const value = await askText(t(mine ? "edit_note" : "add_note"), mine?.body || "", t("note_placeholder"), 60);
-      if (value === null) return;
-      try { await api.saveNote(value); notesUnavailable = false; paintNotes(await api.notes()); }
+      const result = await openNoteEditor(mine);
+      if (!result) return;
+      try { await api.saveNote(result.body, result.music || null); notesUnavailable = false; paintNotes(await api.notes()); }
       catch (error) { toast(error.message, "error"); }
     };
     $("[data-note-create]", page).onclick = editMyNote;
     $(".notes-board", page)?.addEventListener("click", async (event) => {
-      if (event.target.closest("[data-note-edit]")) {
+      if (event.target.closest("[data-note-play]")) {
+        const uid = event.target.closest("[data-note-play]").getAttribute("data-note-play");
+        const track = (notes.find((n) => n.user_id === uid) || {}).music;
+        if (!track) return;
+        const preview = musicPreviewUrl(track);
+        const external = musicOpenUrl(track);
+        if (preview) playNotePreview(preview);
+        else if (external) window.open(external, "_blank", "noopener");
+        else toast(t("music_source_error"), "error");
+      } else if (event.target.closest("[data-note-edit]")) {
         await editMyNote();
       } else if (event.target.closest("[data-note-delete]")) {
         if (!confirm(t("confirm_delete_note"))) return;
@@ -2504,6 +2622,22 @@
         try { await api.renameGroup(group.id, title); toast(t("group_renamed")); go(location.hash); }
         catch (ex) { toast(ex.message, "error"); }
       };
+      const photoBtn = $("[data-gphoto-btn]", page);
+      const photoInput = $("[data-gphoto]", page);
+      if (photoBtn && photoInput) {
+        photoBtn.onclick = () => photoInput.click();
+        photoInput.onchange = async () => {
+          const file = photoInput.files && photoInput.files[0];
+          photoInput.value = "";
+          if (!file) return;
+          if (!/^image\//.test(file.type || "")) { toast(t("e_only_media"), "error"); return; }
+          try {
+            await api.updateGroupPhoto(group.id, file);
+            toast(t("group_photo_changed"));
+            go(location.hash);
+          } catch (ex) { toast(t("group_photo_error"), "error"); }
+        };
+      }
       const del = $("[data-gdelete]", page);
       if (del) del.onclick = async () => {
         if (!confirm(t("confirm_delete_group"))) return;
@@ -2930,8 +3064,8 @@
           const title = await askText(t("highlight_title"), t("highlight"), t("highlight"));
           if (!title) return;
           try {
-            await api.createHighlight({ title, storyIds: [id] });
-            toast(t("highlight_saved"));
+            const res = await api.saveStoryHighlight({ title, storyIds: [id] });
+            toast(t(res.created ? "highlight_saved" : (res.added ? "highlight_added" : "highlight_already")));
             route();
           } catch (ex) { toast(ex.message, "error"); }
           return;

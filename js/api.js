@@ -231,6 +231,23 @@
       });
     }
 
+    // Foto del grupo: bucket privado "groups"; se firma para los miembros.
+    async function signGroupAvatars(rows) {
+      const list = (rows || []).filter((r) => r && r.avatar_path);
+      if (!list.length) return rows || [];
+      const paths = [...new Set(list.map((r) => r.avatar_path))];
+      const map = new Map();
+      try {
+        const res = await sb.storage.from("groups").createSignedUrls(paths, 3600);
+        if (!res.error && Array.isArray(res.data)) {
+          for (const d of res.data) if (d.signedUrl) map.set(d.path, d.signedUrl);
+        }
+      } catch (e) { /* sin foto visible */ }
+      return (rows || []).map((r) => (r && r.avatar_path
+        ? { ...r, avatar_url: map.get(r.avatar_path) || "" }
+        : r));
+    }
+
     function musicMetadata(music) {
       if (!music) return null;
       const metadata = { ...music };
@@ -561,6 +578,24 @@
         const r = await sb.from("highlight_items").insert(rows);
         if (r.error && r.error.code !== "23505") throw new Error(r.error.message);
       },
+      // Guarda una historia en un destacado: si ya existe uno con ese nombre se
+      // añade ahí en vez de crear otro, y nunca repite la misma historia.
+      async saveStoryHighlight({ title, storyIds = [] }) {
+        const name = String(title || "").trim().slice(0, 40);
+        if (!name) throw new Error(T("highlight_title"));
+        const ids = [...new Set((storyIds || []).filter(Boolean))];
+        const mine = ok(await sb.from("story_highlights").select("id,title").eq("user_id", uid()));
+        const found = mine.find((h) => String(h.title || "").trim().toLowerCase() === name.toLowerCase());
+        if (!found) {
+          const id = await this.createHighlight({ title: name, storyIds: ids });
+          return { id, created: true, added: ids.length };
+        }
+        const current = ok(await sb.from("highlight_items").select("story_id").eq("highlight_id", found.id));
+        const have = new Set(current.map((r) => r.story_id));
+        const fresh = ids.filter((sid) => !have.has(sid));
+        if (fresh.length) await this.addToHighlight(found.id, fresh);
+        return { id: found.id, created: false, added: fresh.length };
+      },
       async removeFromHighlight(highlightId, storyId) {
         ok(await sb.from("highlight_items").delete().eq("highlight_id", highlightId).eq("story_id", storyId));
       },
@@ -655,15 +690,15 @@
       },
       async notes() {
         return ok(await sb.from("user_notes")
-          .select("user_id,body,created_at,updated_at,expires_at,profile:profiles!user_notes_user_id_fkey(id,username,avatar_url)")
+          .select("user_id,body,music,created_at,updated_at,expires_at,profile:profiles!user_notes_user_id_fkey(id,username,avatar_url)")
           .gt("expires_at", new Date().toISOString())
           .order("updated_at", { ascending: false }).limit(100));
       },
-      async saveNote(body) {
+      async saveNote(body, music = null) {
         body = Array.from(String(body || "").trim()).slice(0, 60).join("");
         if (!body) throw new Error(T("note_empty"));
-        return ok(await sb.from("user_notes").upsert({ user_id: uid(), body })
-          .select("user_id,body,created_at,updated_at,expires_at").single());
+        return ok(await sb.from("user_notes").upsert({ user_id: uid(), body, music: musicMetadata(music) })
+          .select("user_id,body,music,created_at,updated_at,expires_at").single());
       },
       async deleteNote() {
         ok(await sb.from("user_notes").delete().eq("user_id", uid()));
@@ -702,7 +737,7 @@
       async groupConversations() {
         const me = uid();
         const mem = ok(await sb.from("conversation_members")
-          .select("conversation_id,role,last_read_at,conversation:conversations!conversation_members_conversation_id_fkey(id,title,created_by,created_at)")
+          .select("conversation_id,role,last_read_at,conversation:conversations!conversation_members_conversation_id_fkey(id,title,created_by,created_at,avatar_path)")
           .eq("user_id", me));
         const list = mem.filter((m) => m.conversation);
         if (!list.length) return [];
@@ -715,22 +750,23 @@
         const at = (v) => (v ? new Date(v).getTime() : 0);
         const people = new Map();
         for (const m of members) people.set(m.conversation_id, (people.get(m.conversation_id) || 0) + 1);
-        return list.map((m) => {
+        return signGroupAvatars(list.map((m) => {
           const rows = msgs.filter((x) => x.conversation_id === m.conversation_id);
           return {
             id: m.conversation_id,
             title: m.conversation.title,
             created_by: m.conversation.created_by,
+            avatar_path: m.conversation.avatar_path || null,
             role: m.role,
             last: rows[0] || null,
             unread: rows.filter((x) => x.sender_id !== me && at(x.created_at) > at(m.last_read_at)).length,
             members: people.get(m.conversation_id) || 1,
             at: rows[0] ? rows[0].created_at : m.conversation.created_at,
           };
-        }).sort((a, b) => at(b.at) - at(a.at));
+        }).sort((a, b) => at(b.at) - at(a.at)));
       },
       async group(id) {
-        const res = await sb.from("conversations").select("id,title,created_by,created_at").eq("id", id).maybeSingle();
+        const res = await sb.from("conversations").select("id,title,created_by,created_at,avatar_path").eq("id", id).maybeSingle();
         if (res.error) throw new Error(translate(res.error.message));
         if (!res.data) return null;
         const rows = ok(await sb.from("conversation_members")
@@ -741,7 +777,26 @@
         const members = rows.filter((r) => r.profile)
           .map((r) => ({ ...r.profile, role: r.role }))
           .sort((a, b) => (a.role === "owner" ? -1 : 0) - (b.role === "owner" ? -1 : 0));
-        return { ...res.data, members, myRole: mine.role };
+        const [signed] = await signGroupAvatars([res.data]);
+        return { ...signed, members, myRole: mine.role };
+      },
+      // Solo el dueño puede cambiar la foto: sube al bucket privado y guarda la ruta.
+      async updateGroupPhoto(id, file) {
+        if (!file) throw new Error(T("group_photo_error"));
+        if (!/^image\//.test(file.type || "")) throw new Error(T("e_only_media"));
+        if (file.size > 8 * 1024 * 1024) throw new Error(T("e_file_big", { mb: 8 }));
+        const ext = ((file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "")) || "jpg";
+        const path = `${id}/avatar.${ext}`;
+        const current = await sb.from("conversations").select("avatar_path").eq("id", id).maybeSingle();
+        const previous = current.data && current.data.avatar_path;
+        const up = await sb.storage.from("groups").upload(path, file, {
+          contentType: file.type || undefined, upsert: true,
+        });
+        if (up.error) throw new Error(up.error.message);
+        ok(await sb.from("conversations").update({ avatar_path: path }).eq("id", id));
+        if (previous && previous !== path) await sb.storage.from("groups").remove([previous]);
+        const signed = await sb.storage.from("groups").createSignedUrl(path, 3600);
+        return (signed.data && signed.data.signedUrl) || "";
       },
       async groupMessages(id) {
         return ok(await sb.from("messages")
@@ -1516,6 +1571,21 @@
         });
         await save();
       },
+      async saveStoryHighlight({ title, storyIds = [] }) {
+        const name = String(title || "").trim().slice(0, 40);
+        if (!name) throw new Error(T("highlight_title"));
+        const ids = [...new Set((storyIds || []).filter(Boolean))];
+        const found = s.highlights.find((h) => h.user_id === me
+          && String(h.title || "").trim().toLowerCase() === name.toLowerCase());
+        if (!found) {
+          const id = await this.createHighlight({ title: name, storyIds: ids });
+          return { id, created: true, added: ids.length };
+        }
+        const have = new Set(s.highlightItems.filter((i) => i.highlight_id === found.id).map((i) => i.story_id));
+        const fresh = ids.filter((sid) => !have.has(sid));
+        if (fresh.length) await this.addToHighlight(found.id, fresh);
+        return { id: found.id, created: false, added: fresh.length };
+      },
       async removeFromHighlight(highlightId, storyId) {
         s.highlightItems = s.highlightItems.filter((i) => !(i.highlight_id === highlightId && i.story_id === storyId));
         await save();
@@ -1555,10 +1625,10 @@
           n.user_id === uid() || followingIds().includes(n.user_id)
         )).sort(byNew).map((n) => ({ ...n, profile: pub(findUser(n.user_id)) }));
       },
-      async saveNote(body) {
+      async saveNote(body, music = null) {
         body = Array.from(String(body || "").trim()).slice(0, 60).join("");
         if (!body) throw new Error(T("note_empty"));
-        const note = { user_id: uid(), body, created_at: now(), updated_at: now(), expires_at: new Date(Date.now() + DAY).toISOString() };
+        const note = { user_id: uid(), body, music: musicMetadata(music), created_at: now(), updated_at: now(), expires_at: new Date(Date.now() + DAY).toISOString() };
         const i = s.notes.findIndex((n) => n.user_id === uid());
         if (i >= 0) s.notes[i] = note;
         else s.notes.push(note);
@@ -1705,6 +1775,22 @@
         c.title = title;
         await save();
         return c;
+      },
+      async updateGroupPhoto(id, file) {
+        const c = groupById(id);
+        if (!c) throw new Error(T("e_group_gone"));
+        if (!file || !/^image\//.test(file.type || "")) throw new Error(T("e_only_media"));
+        // En demo la foto se guarda en el navegador: se limita el tamaño.
+        if (file.size > 1024 * 1024) throw new Error(T("e_file_big", { mb: 1 }));
+        const url = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error(T("group_photo_error")));
+          reader.readAsDataURL(file);
+        });
+        c.avatar_url = url;
+        await save();
+        return url;
       },
       async deleteGroup(id) {
         s.conversations = s.conversations.filter((c) => c.id !== id);
