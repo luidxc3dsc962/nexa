@@ -806,6 +806,13 @@ button.user-row { width: 100%; border: 0; background: none; color: inherit; text
 .story-player.sp iframe { aspect-ratio: auto; height: 80px; }
 .story-player .nexa-story-audio { display: block; width: 100%; height: 54px; }
 .story-player .music-error { padding: 10px 12px; color: #ffb1bf; font-size: 12px; }
+.story-player .music-open {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
+  padding: 12px 14px; color: #fff; font-size: 13px; font-weight: 700; text-decoration: none;
+  background: rgba(255,255,255,.08);
+}
+.story-player .music-open:hover { background: rgba(255,255,255,.16); }
+.story-player .music-open .ic { width: 15px; height: 15px; }
 .story-music-play {
   position: absolute; left: 12px; bottom: 52px; z-index: 5;
   display: inline-flex; align-items: center; gap: 6px;
