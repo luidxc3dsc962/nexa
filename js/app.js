@@ -624,6 +624,16 @@
     });
   }
 
+  function liveBar(rows) {
+    const items = rows.map((l) => `<button class="story live" type="button" data-live="${esc(l.id)}" aria-label="${esc(t("live_join"))}: ${esc(l.title || "")}">
+      <span class="ring live">${avatar(l.host || {}, "story")}</span>
+      <span class="story-name">${esc((l.host && l.host.username) || t("someone"))}</span>
+      <i class="live-tag">${t("live")}</i></button>`);
+    items.unshift(`<button class="story add live-start" type="button" data-live-start aria-label="${esc(t("live_start"))}">
+      <span class="ring none"><i class="add-dot">+</i></span><span class="story-name">${esc(t("live_start"))}</span></button>`);
+    return `<div class="lives card" role="list">${items.join("")}</div>`;
+  }
+
   function storyBar(groups) {
     const seen = getSeen();
     const mine = groups.find((g) => g.user.id === me.id);
@@ -1665,9 +1675,12 @@
   }
   // ---------------------------------------------------------------- views
   async function viewHome(tk) {
-    const [groups, posts] = await Promise.all([api.stories(), api.feed()]);
+    const [groups, posts, lives] = await Promise.all([
+      api.stories(), api.feed(), Promise.resolve(api.activeLives ? api.activeLives() : []).catch(() => []),
+    ]);
     storyGroups = groups;
     const page = paint(tk, `
+      ${liveBar(lives)}
       ${storyBar(groups)}
       <div class="feed">
         ${posts.length ? posts.map((p) => postCard(p)).join("") : emptyState(
@@ -1677,6 +1690,27 @@
       </div>`, "narrow");
     if (!page) return;
     $$("[data-story]", page).forEach((b) => { b.onclick = () => openStories(storyGroups, Number(b.dataset.story)); });
+    const openLive = async (id) => {
+      if (!window.NexaLive) return;
+      try {
+        const row = await api.live(id);
+        if (!row || row.status !== "live") { toast(t("live_ended"), "error"); return; }
+        window.NexaLive.start({ api, me, live: row, t, toast, onEnd: () => go("#/") });
+      } catch (e) { toast(e.message, "error"); }
+    };
+    $$("[data-live]", page).forEach((b) => { b.onclick = () => openLive(b.dataset.live); });
+    const liveStart = $("[data-live-start]", page);
+    if (liveStart) liveStart.onclick = async () => {
+      if (!window.NexaLive) return;
+      const title = await askText(t("live_start"), "", t("live_title_ph"));
+      if (!title) return;
+      try {
+        const row = await api.startLive(title);
+        window.NexaLive.start({
+          api, me, live: { ...row, host: { id: me.id, username: me.username } }, t, toast, onEnd: () => go("#/"),
+        });
+      } catch (e) { toast(e.message, "error"); }
+    };
     bindPostActions(page, posts);
   }
 
@@ -2571,6 +2605,13 @@
       const box = $("#gMembers", page);
       if (!box || !group) return;
       box.innerHTML = `
+        <div class="gmembers-photo">
+          <span class="gavatar lg">${group.avatar_url ? `<img src="${esc(group.avatar_url)}" alt="">` : icon("users")}</span>
+          <div class="stack">
+            <strong>${esc(group.title)}</strong>
+            ${group.myRole === "owner" ? `<button class="btn ghost small" type="button" data-gphoto-panel>${icon("camera")}${t("group_photo")}</button>` : ""}
+          </div>
+        </div>
         <div class="gmembers-head">
           <strong>${t("members")} · ${group.members.length}</strong>
           ${group.myRole === "owner" ? `<button class="btn ghost small" type="button" data-gadd>${icon("plus")}${t("add_members")}</button>` : ""}
@@ -2587,6 +2628,8 @@
       if (count) count.textContent = t("group_member_count", { n: group.members.length });
       const add = $("[data-gadd]", box);
       if (add) add.onclick = openAddMembers;
+      const photoInPanel = $("[data-gphoto-panel]", box);
+      if (photoInPanel) photoInPanel.onclick = () => $("[data-gphoto]", page)?.click();
       $$("[data-gremove]", box).forEach((b) => {
         b.onclick = async () => {
           if (!confirm(t("confirm_remove_member", { u: b.dataset.name }))) return;
