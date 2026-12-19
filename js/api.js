@@ -1128,6 +1128,50 @@
           .subscribe();
         return () => sb.removeChannel(ch);
       },
+      // ----- lives públicos -----
+      // Cualquier persona con sesión puede ver y abrir un live: no se exige
+      // amistad ni seguimiento, solo que el live esté activo.
+      async startLive(title) {
+        const name = Array.from(String(title || "").trim()).slice(0, 80).join("");
+        if (!name) throw new Error(T("live_title_required"));
+        return ok(await sb.from("lives").insert({ host_id: uid(), title: name })
+          .select("id,host_id,title,status,created_at").single());
+      },
+      async activeLives() {
+        return ok(await sb.from("lives")
+          .select("id,host_id,title,status,created_at,host:profiles!lives_host_id_fkey(id,username,full_name,avatar_url)")
+          .eq("status", "live").order("created_at", { ascending: false }).limit(30));
+      },
+      async live(id) {
+        const res = await sb.from("lives")
+          .select("id,host_id,title,status,created_at,host:profiles!lives_host_id_fkey(id,username,full_name,avatar_url)")
+          .eq("id", id).maybeSingle();
+        if (res.error) throw new Error(translate(res.error.message));
+        return res.data || null;
+      },
+      async endLive(id) {
+        ok(await sb.from("lives").update({ status: "ended", ended_at: new Date().toISOString() })
+          .eq("id", id).eq("host_id", uid()));
+      },
+      async sendLiveSignal(liveId, kind, payload) {
+        const r = await sb.from("live_signals").insert({ live_id: liveId, sender_id: uid(), kind, payload: payload || {} });
+        if (r.error) throw new Error(r.error.message);
+      },
+      async liveSignals(liveId) {
+        // Las señales más recientes son las útiles; se devuelven en orden de
+        // llegada para procesarlas igual que el tiempo real.
+        const rows = ok(await sb.from("live_signals").select("id,live_id,sender_id,kind,payload,created_at")
+          .eq("live_id", liveId).order("created_at", { ascending: false }).limit(200));
+        return rows.reverse();
+      },
+      subscribeLiveSignals(liveId, cb) {
+        const ch = sb.channel("live-" + liveId)
+          .on("postgres_changes",
+            { event: "INSERT", schema: "public", table: "live_signals", filter: `live_id=eq.${liveId}` },
+            (payload) => cb(payload.new))
+          .subscribe();
+        return () => sb.removeChannel(ch);
+      },
       async unreadCounts() {
         const me = uid();
         const [notifications, messages, groups] = await Promise.all([
@@ -1966,6 +2010,41 @@
         return s.callSignals.filter((x) => x.call_id === callId);
       },
       subscribeCallSignals() { return () => {}; },
+      async startLive(title) {
+        const name = Array.from(String(title || "").trim()).slice(0, 80).join("");
+        if (!name) throw new Error(T("live_title_required"));
+        s.lives = s.lives || [];
+        const row = { id: uuid(), host_id: uid(), title: name, status: "live", created_at: now(), ended_at: null };
+        s.lives.push(row);
+        await save();
+        return { ...row, host: pub(findUser(uid())) };
+      },
+      async activeLives() {
+        s.lives = s.lives || [];
+        return s.lives.filter((x) => x.status === "live")
+          .map((x) => ({ ...x, host: pub(findUser(x.host_id)) }))
+          .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      },
+      async live(id) {
+        s.lives = s.lives || [];
+        const row = s.lives.find((x) => x.id === id);
+        return row ? { ...row, host: pub(findUser(row.host_id)) } : null;
+      },
+      async endLive(id) {
+        s.lives = s.lives || [];
+        const row = s.lives.find((x) => x.id === id && x.host_id === uid());
+        if (row) { row.status = "ended"; row.ended_at = now(); await save(); }
+      },
+      async sendLiveSignal(liveId, kind, payload) {
+        s.liveSignals = s.liveSignals || [];
+        s.liveSignals.push({ id: uuid(), live_id: liveId, sender_id: uid(), kind, payload: payload || {}, created_at: now() });
+        await save();
+      },
+      async liveSignals(liveId) {
+        s.liveSignals = s.liveSignals || [];
+        return s.liveSignals.filter((x) => x.live_id === liveId);
+      },
+      subscribeLiveSignals() { return () => {}; },
       async markNotificationsRead() {
         let changed = false;
         for (const n of s.notifications) if (n.user_id === uid() && !n.read) { n.read = true; changed = true; }
