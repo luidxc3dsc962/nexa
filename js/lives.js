@@ -56,6 +56,7 @@
       video: true,
     };
     const peerName = new Map();
+    state.earlyIce = new Map();
 
     const iceReady = (async () => {
       const cfg = window.NEXA_CONFIG || {};
@@ -133,6 +134,10 @@
       const pc = new RTCPeerConnection({ iceServers: await iceReady });
       const entry = { pc, pending: [], id };
       state.peers.set(id, entry);
+      // Los candidatos pueden llegar antes que la oferta; se guardan hasta que
+      // el peer existe para no perder la conexión.
+      const early = state.earlyIce.get(id);
+      if (early) { entry.pending.push(...early); state.earlyIce.delete(id); }
       addTile(id, peerName.get(id));
       if (state.local) for (const track of state.local.getTracks()) pc.addTrack(track, state.local);
       pc.onicecandidate = (e) => {
@@ -200,14 +205,22 @@
       }
       if (sig.kind === "answer") {
         const entry = state.peers.get(fromId);
-        if (entry) await entry.pc.setRemoteDescription({ type: "answer", sdp: payload.sdp });
+        if (entry) {
+          await entry.pc.setRemoteDescription({ type: "answer", sdp: payload.sdp });
+          for (const c of entry.pending.splice(0)) await entry.pc.addIceCandidate(c).catch(() => {});
+        }
         setCount();
         return;
       }
       if (sig.kind === "ice") {
         if (payload.to && payload.to !== me.id) return;
         const entry = state.peers.get(fromId);
-        if (!entry) return;
+        if (!entry) {
+          const list = state.earlyIce.get(fromId) || [];
+          list.push(payload.candidate);
+          state.earlyIce.set(fromId, list);
+          return;
+        }
         if (entry.pc.remoteDescription && entry.pc.remoteDescription.type) {
           await entry.pc.addIceCandidate(payload.candidate).catch(() => {});
         } else {
