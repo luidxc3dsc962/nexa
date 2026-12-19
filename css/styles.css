@@ -875,3 +875,10 @@ button.user-row { width: 100%; border: 0; background: none; color: inherit; text
 .gavatar.lg .ic { width: 26px; height: 26px; }
 .gmembers-photo { display: flex; align-items: center; gap: 12px; padding: 12px; border-bottom: 1px solid var(--line); }
 .gmembers-photo .stack { display: grid; gap: 6px; justify-items: start; min-width: 0; }
+.live-hint { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; color: #9aa3bd; font-size: 13px; }
+.live-sound {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px;
+  border: 0; border-radius: 99px; background: rgba(8, 10, 18, .78); color: #fff; padding: 8px 14px;
+  font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.live-sound .ic { width: 16px; height: 16px; }
