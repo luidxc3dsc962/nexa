@@ -12,6 +12,11 @@
 (() => {
   "use strict";
 
+  // Si alguien cierra la pestaña sin avisar, deja de mandar su latido y se
+  // quita de la lista de espectadores pasado este tiempo.
+  const PRESENCE_TTL = 45000;
+  const PRESENCE_SWEEP = 10000;
+
   const FALLBACK_ICE = [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
@@ -57,6 +62,8 @@
       retry: new Map(),
       joinTimer: null,
       beat: null,
+      sweep: null,
+      lastSeen: new Map(),
     };
     const peerName = new Map();
     state.earlyIce = new Map();
@@ -244,6 +251,7 @@
       if (state.seen.has(key)) return;
       state.seen.add(key);
       if (sig.sender_id === me.id) return;
+      state.lastSeen.set(sig.sender_id, Date.now());
       const payload = sig.payload || {};
       const fromId = sig.sender_id;
       if (payload.name) peerName.set(fromId, payload.name);
@@ -317,6 +325,7 @@
       if (state.poll) clearInterval(state.poll);
       if (state.joinTimer) { clearInterval(state.joinTimer); state.joinTimer = null; }
       if (state.beat) { clearInterval(state.beat); state.beat = null; }
+      if (state.sweep) { clearInterval(state.sweep); state.sweep = null; }
       for (const entry of state.peers.values()) { try { entry.pc.close(); } catch (e) { /* ya cerrada */ } }
       state.peers.clear();
       if (state.local) for (const track of state.local.getTracks()) track.stop();
@@ -372,6 +381,29 @@
         const past = await api.liveSignals(live.id);
         for (const sig of past) await handleSignal(sig);
       } catch (e) { /* si falla, el tiempo real sigue funcionando */ }
+      if (isHost) {
+        state.sweep = setInterval(() => {
+          if (state.closed) return;
+          const now = Date.now();
+          let changed = false;
+          for (const [id, entry] of [...state.peers.entries()]) {
+            // Una conexión viva sigue en la lista sin necesidad de latidos.
+            if (entry.pc.connectionState === "connected") {
+              state.lastSeen.set(id, now);
+              continue;
+            }
+            const seen = state.lastSeen.get(id) || 0;
+            if (now - seen <= PRESENCE_TTL) continue;
+            try { entry.pc.close(); } catch (e) { /* ya cerrada */ }
+            state.peers.delete(id);
+            state.retry.delete(id);
+            state.lastSeen.delete(id);
+            stage.querySelector(`[data-peer="${id}"]`)?.remove();
+            changed = true;
+          }
+          if (changed) { updateWatchers(); setCount(); }
+        }, PRESENCE_SWEEP);
+      }
       // Respaldo por si el tiempo real no entrega alguna señal.
       state.poll = setInterval(async () => {
         try {
