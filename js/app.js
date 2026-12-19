@@ -563,7 +563,9 @@
       const id = u.pathname.split("/").filter(Boolean)[0];
       return id ? musicLinkTrack("youtube", "video", id) : null;
     }
-    if (host === "youtube.com" || host === "music.youtube.com" || host === "m.youtube.com") {
+    // 613Tube es un frontal de YouTube: el identificador del video es el mismo,
+    // así que la música se reproduce con el reproductor oficial incrustado.
+    if (host === "youtube.com" || host === "music.youtube.com" || host === "m.youtube.com" || host === "613tube.com") {
       const v = u.searchParams.get("v");
       if (v) return musicLinkTrack("youtube", "video", v);
       const m = u.pathname.match(/\/(shorts|embed|live)\/([A-Za-z0-9_-]{6,})/);
@@ -2188,6 +2190,7 @@
       message: t("n_message"), group_message: t("n_group_message"),
       group_added: t("n_group_added"), group_call: t("n_group_call"),
       channel_post: t("n_channel_post"), direct_call: t("n_direct_call"),
+      story_reaction: t("n_story_reaction"),
     };
     const isGroup = (n) => n.type === "group_message" || n.type === "group_added" || n.type === "group_call";
     const hrefOf = (n) => {
