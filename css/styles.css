@@ -882,3 +882,4 @@ button.user-row { width: 100%; border: 0; background: none; color: inherit; text
   font-size: 12px; font-weight: 700; cursor: pointer;
 }
 .live-sound .ic { width: 16px; height: 16px; }
+.live-meta [data-live-watchers] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
