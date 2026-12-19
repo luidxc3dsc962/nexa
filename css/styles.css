@@ -824,3 +824,19 @@ button.user-row { width: 100%; border: 0; background: none; color: inherit; text
   margin: 0; padding: 10px 6px 4px; font-size: 11px; text-transform: uppercase;
   letter-spacing: .08em; color: var(--muted);
 }
+
+/* --- Música en Notas, foto de grupo e historias múltiples --- */
+.gavatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+.note-music-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.note-music-row:empty { display: none; }
+.note-music-row .music-chip { position: static; left: auto; bottom: auto; max-width: 100%; }
+.note-music {
+  display: inline-flex; max-width: 100px; padding: 0; border: 0; background: none;
+  color: inherit; cursor: pointer; text-align: left;
+}
+.note-music .music-chip { position: static; left: auto; bottom: auto; gap: 4px; padding: 3px 8px; max-width: 100px; }
+.note-music .music-chip .ic { width: 12px; height: 12px; }
+.note-music .music-chip .mc-meta strong { font-size: 10px; }
+.note-music .music-chip .mc-meta span { font-size: 9px; }
+.note-music:focus-visible { outline: 2px solid var(--accent, #4b8fff); outline-offset: 2px; border-radius: 99px; }
+.ed-batch { text-align: center; margin: 6px 0 0; }
