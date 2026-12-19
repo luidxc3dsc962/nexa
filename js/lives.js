@@ -54,6 +54,8 @@
       closed: false,
       audio: true,
       video: true,
+      retry: new Map(),
+      joinTimer: null,
     };
     const peerName = new Map();
     state.earlyIce = new Map();
@@ -81,7 +83,9 @@
             <span class="muted small">${esc(hostName)} · <span data-live-count>${esc(t("live_connecting"))}</span></span></div>
           <button type="button" class="icon-btn" data-live-close aria-label="${esc(t("close"))}">${icon("close")}</button>
         </header>
-        <div class="live-stage" data-live-stage></div>
+        <div class="live-stage" data-live-stage>
+          <p class="live-hint" data-live-hint>${esc(t("live_connecting"))}</p>
+        </div>
         <div class="live-actions">
           ${isHost ? `
             <button type="button" class="call-btn" data-live-mic aria-pressed="true" title="${esc(t("call_mute"))}">${icon("mic")}</button>
@@ -93,6 +97,23 @@
 
     const stage = overlay.querySelector("[data-live-stage]");
     const countEl = overlay.querySelector("[data-live-count]");
+    const hideHint = () => { const h = stage.querySelector("[data-live-hint]"); if (h) h.remove(); };
+
+    // El navegador solo deja reproducir video con audio después de un toque.
+    // El video remoto empieza silenciado para que la imagen se vea siempre y
+    // se ofrece un botón para activar el sonido.
+    function showSound() {
+      if (isHost || stage.querySelector("[data-live-sound]")) return;
+      const b = node("button", "live-sound", `${icon("mic")}<span>${esc(t("live_tap_sound"))}</span>`);
+      b.type = "button";
+      b.setAttribute("data-live-sound", "1");
+      b.onclick = () => {
+        const v = stage.querySelector("[data-peer] video");
+        if (v) { v.muted = false; v.play().catch(() => {}); }
+        b.remove();
+      };
+      stage.appendChild(b);
+    }
 
     const setCount = () => {
       const n = [...state.peers.values()].filter((p) => p.pc.connectionState === "connected" || p.pc.connectionState === "connecting").length;
@@ -123,6 +144,7 @@
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error(t("call_media_error"));
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
       state.local = stream;
+      hideHint();
       const tile = localTile();
       tile.querySelector("video").srcObject = stream;
       return stream;
@@ -149,11 +171,17 @@
         video.srcObject = e.streams[0];
         // Algunos navegadores bloquean el audio automático: el primer toque
         // sobre la pantalla vuelve a intentar la reproducción.
+        video.muted = true;
         const play = () => video.play().catch(() => {});
         play();
         overlay.addEventListener("click", play, { once: true });
+        hideHint();
+        showSound();
       };
-      pc.onconnectionstatechange = () => setCount();
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "connected") { state.retry.delete(id); hideHint(); }
+        setCount();
+      };
       return entry;
     }
 
@@ -169,9 +197,27 @@
 
     async function offerTo(id) {
       const entry = await ensurePeer(id);
-      const offer = await entry.pc.createOffer();
+      // Si ya hubo una oferta sin respuesta, se refresca con reinicio de ICE.
+      const restart = entry.pc.signalingState === "stable" && entry.pc.connectionState === "failed";
+      const offer = await entry.pc.createOffer(restart ? { iceRestart: true } : undefined);
       await entry.pc.setLocalDescription(offer);
       await send("offer", { to: id, sdp: offer.sdp, type: offer.type });
+      scheduleRetry(id);
+    }
+
+    // Si la respuesta o los candidatos se pierden, se vuelve a ofrecer unas
+    // cuantas veces antes de darse por vencido.
+    function scheduleRetry(id) {
+      const tries = state.retry.get(id) || 0;
+      if (tries >= 4) return;
+      state.retry.set(id, tries + 1);
+      setTimeout(() => {
+        if (state.closed) return;
+        const entry = state.peers.get(id);
+        if (!entry) return;
+        if (entry.pc.connectionState === "connected") return;
+        offerTo(id).catch(() => {});
+      }, 5000);
     }
 
     async function handleSignal(sig) {
@@ -246,6 +292,7 @@
       window.__nexaLive = null;
       if (state.unsub) { try { state.unsub(); } catch (e) { /* canal ya cerrado */ } }
       if (state.poll) clearInterval(state.poll);
+      if (state.joinTimer) { clearInterval(state.joinTimer); state.joinTimer = null; }
       for (const entry of state.peers.values()) { try { entry.pc.close(); } catch (e) { /* ya cerrada */ } }
       state.peers.clear();
       if (state.local) for (const track of state.local.getTracks()) track.stop();
@@ -291,7 +338,12 @@
           return;
         }
       }
-      state.unsub = api.subscribeLiveSignals(live.id, (sig) => { handleSignal(sig); });
+      try {
+        state.unsub = api.subscribeLiveSignals(live.id, (sig) => { handleSignal(sig); });
+      } catch (e) {
+        // Si el tiempo real no arranca, el sondeo sigue trayendo las señales.
+        state.unsub = null;
+      }
       try {
         const past = await api.liveSignals(live.id);
         for (const sig of past) await handleSignal(sig);
@@ -304,6 +356,15 @@
         } catch (e) { /* se reintenta en el siguiente ciclo */ }
       }, 6000);
       await send("join", { name: me.username });
+      // Si la señal de entrada se pierde, se repite hasta que llegue la oferta.
+      let joinTries = 0;
+      state.joinTimer = setInterval(() => {
+        if (state.closed || state.peers.size || joinTries >= 6) {
+          clearInterval(state.joinTimer); state.joinTimer = null; return;
+        }
+        joinTries += 1;
+        send("join", { name: me.username });
+      }, 3000);
       setCount();
     })();
 
