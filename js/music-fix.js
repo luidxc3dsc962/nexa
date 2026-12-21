@@ -1,14 +1,45 @@
 /*
- * NEXA — arreglo de música.
+ * NEXA — arreglos de música.
  *
- * Las canciones del catálogo son archivos .ogg de Wikimedia Commons. Safari y
- * iPhone no reproducen .ogg, por eso no se escuchaban. Este archivo envuelve
- * new Audio(url): si el navegador no soporta .ogg usa la versión .mp3 que
- * Wikimedia genera, y si una versión falla prueba la otra. También reintenta
- * play() con el primer toque cuando el navegador bloquea el audio automático.
+ * 1) Las canciones del catálogo son .ogg de Wikimedia Commons; Safari/iPhone no
+ *    las reproducen. new Audio(url) usa la versión .mp3 si hace falta y prueba
+ *    la otra si una falla. play() se reintenta con el primer toque.
+ * 2) El límite de subida de música es 15 MB. Si eliges un .mp3 más grande, se
+ *    recorta al límite (un mp3 cortado sigue siendo válido: suena el principio)
+ *    y se avisa en pantalla. Otros formatos no se pueden cortar así.
  */
 (() => {
   "use strict";
+
+  const MAX_BYTES = 15 * 1024 * 1024;
+  const KEEP_BYTES = Math.floor(14.5 * 1024 * 1024);
+
+  function notice(text) {
+    const box = document.getElementById("toasts");
+    if (!box) return;
+    const n = document.createElement("div");
+    n.className = "toast";
+    n.textContent = text;
+    box.appendChild(n);
+    setTimeout(() => { n.classList.add("out"); setTimeout(() => n.remove(), 400); }, 6000);
+  }
+
+  document.addEventListener("change", (ev) => {
+    const input = ev.target;
+    if (!input || input.id !== "musicFile" || !input.files || !input.files[0]) return;
+    const file = input.files[0];
+    if (file.size <= MAX_BYTES) return;
+    const isMp3 = /\.mp3$/i.test(file.name) || file.type === "audio/mpeg";
+    if (!isMp3 || typeof DataTransfer === "undefined") return;
+    try {
+      const cut = new File([file.slice(0, KEEP_BYTES)], file.name, { type: file.type || "audio/mpeg", lastModified: file.lastModified });
+      const dt = new DataTransfer();
+      dt.items.add(cut);
+      input.files = dt.files;
+      notice("El mp3 pesaba más de 15 MB: se usó solo el principio de la canción.");
+    } catch (e) { /* si falla, la app muestra su aviso normal */ }
+  }, true);
+
   const Native = window.Audio;
   if (!Native || Native.__nexaPatched) return;
 
