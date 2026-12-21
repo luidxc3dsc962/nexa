@@ -1125,6 +1125,11 @@
           <input id="musicFile" type="file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" aria-label="${t("music_upload")}">
         </label>
         <p class="muted small"${allowUpload ? "" : " hidden"}>${t("music_upload_hint")}</p>
+        <label class="btn ghost small music-upload">
+          ${icon("music")}<span>${t("music_catalog_upload")}</span>
+          <input id="musicCatFile" type="file" accept="audio/*,video/mp4,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac,.mp4" aria-label="${t("music_catalog_upload")}">
+        </label>
+        <p class="muted small">${t("music_catalog_upload_hint")}</p>
         <div class="music-link">
           <input class="input" id="mlink" type="url" placeholder="${t("music_link_ph")}" aria-label="${t("music_link_ph")}" autocomplete="off">
           <button class="btn ghost small" type="button" data-mlink>${t("music_link_add")}</button>
@@ -1211,6 +1216,33 @@
         license: "Subido por el usuario",
         upload_file: file,
       });
+    });
+
+    // Añadir un audio al catálogo compartido: se sube al bucket y queda como
+    // una canción más, disponible para todos y reproducible desde el catálogo.
+    const catFile = $("#musicCatFile", dlg);
+    if (catFile) catFile.addEventListener("change", async (e) => {
+      const input = e.target;
+      const file = input.files && input.files[0];
+      input.value = "";
+      if (!file) return;
+      err.textContent = "";
+      if (typeof api.uploadCatalogAudio !== "function") {
+        err.textContent = t("music_catalog_upload_off");
+        return;
+      }
+      const label = catFile.querySelector("span");
+      const previous = label ? label.textContent : "";
+      if (label) label.textContent = t("music_catalog_uploading");
+      try {
+        await api.uploadCatalogAudio(file, { title: file.name.replace(/\.[^.]+$/, "") });
+        toast(t("music_catalog_uploaded"));
+        drawCatalog(await api.musicSearch(""));
+      } catch (ex) {
+        err.textContent = (ex && ex.message) ? ex.message : t("music_catalog_upload_off");
+      } finally {
+        if (label) label.textContent = previous;
+      }
     });
 
     let timer = null;

@@ -620,6 +620,33 @@
         if (q) b = b.or(`title.ilike.%${q}%,artist.ilike.%${q}%,genre.ilike.%${q}%,mood.ilike.%${q}%`);
         return ok(await b);
       },
+      // Sube un audio propio al bucket público "music-audio" y lo registra en
+      // el catálogo. La función create_uploaded_track comprueba que el archivo
+      // esté en la carpeta del usuario y que exista, así que la ficha solo se
+      // crea cuando la subida terminó bien.
+      async uploadCatalogAudio(file, meta = {}) {
+        if (!file) throw new Error(T("music_upload_type"));
+        const isAudio = (file.type || "").startsWith("audio/") ||
+          (file.type || "").startsWith("video/") ||
+          /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|mp4)$/i.test(file.name || "");
+        if (!isAudio) throw new Error(T("music_upload_type"));
+        if (file.size > 50 * 1024 * 1024) throw new Error(T("music_catalog_upload_size"));
+        const ext = ((String(file.name || "").split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "")) || "mp3";
+        const base = (String(file.name || "").replace(/\.[^.]+$/, "") || "audio")
+          .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "audio";
+        const path = `${uid()}/${Date.now()}-${base}.${ext}`;
+        const up = await sb.storage.from("music-audio").upload(path, file, {
+          contentType: file.type || undefined,
+        });
+        if (up.error) throw new Error(up.error.message);
+        const res = await sb.rpc("create_uploaded_track", {
+          p_path: path,
+          p_title: clean(meta.title) || base,
+          p_artist: clean(meta.artist) || "Audio propio",
+        });
+        if (res.error) throw new Error(res.error.message);
+        return res.data;
+      },
       // Spotify y YouTube: la búsqueda la hace la función music-search para no
       // llevar claves al navegador. Sin claves devuelve notConfigured y la app
       // ofrece pegar el enlace, que no necesita ninguna clave.
