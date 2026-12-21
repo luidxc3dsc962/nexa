@@ -1,0 +1,69 @@
+/* NEXA — tema: colores y estilos mejorados (se carga después de styles.css) */
+:root {
+  --bg: #070913;
+  --panel: #11152a;
+  --panel-2: #181e3a;
+  --line: #262d52;
+  --text: #f6f7ff;
+  --muted: #9aa3c7;
+  --accent: #a78bfa;
+  --accent-2: #38bdf8;
+  --grad: linear-gradient(135deg, #a855f7 0%, #6366f1 50%, #38bdf8 100%);
+  --story: linear-gradient(45deg, #fbbf24, #fb7185 45%, #a855f7);
+  --like: #fb4f7b;
+  --ok: #34d399;
+  --radius: 18px;
+  --shadow: 0 10px 34px rgba(5, 6, 20, .45);
+}
+body {
+  background:
+    radial-gradient(900px 500px at 8% -10%, rgba(168, 85, 247, .16), transparent 60%),
+    radial-gradient(800px 480px at 100% 0%, rgba(56, 189, 248, .12), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+.sidebar { background: rgba(10, 13, 30, .86); backdrop-filter: blur(14px); border-right-color: var(--line); }
+.mobile-top, .bottom-nav { background: rgba(9, 11, 26, .88) !important; backdrop-filter: blur(14px); }
+.brand-mark { box-shadow: 0 6px 20px rgba(99, 102, 241, .45); }
+.nav-item { transition: background .15s, color .15s, transform .15s; }
+.nav-item:hover { background: rgba(167, 139, 250, .12); }
+.nav-item.active { background: linear-gradient(135deg, rgba(168, 85, 247, .28), rgba(56, 189, 248, .16)); box-shadow: inset 0 0 0 1px rgba(167, 139, 250, .35); }
+.card { background: linear-gradient(180deg, rgba(24, 30, 58, .72), rgba(17, 21, 42, .92)); border-color: var(--line); box-shadow: var(--shadow); }
+.post { transition: transform .18s, box-shadow .18s; }
+@media (hover: hover) { .post:hover { transform: translateY(-2px); } }
+.btn { transition: background .15s, filter .15s, transform .1s, border-color .15s; }
+.btn:hover { border-color: rgba(167, 139, 250, .5); background: rgba(167, 139, 250, .14); }
+.btn:active { transform: scale(.97); }
+.btn.primary { box-shadow: 0 6px 20px rgba(99, 102, 241, .4); }
+.btn.primary:hover { background: var(--grad); filter: brightness(1.12); }
+input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea { background: rgba(7, 9, 19, .7); transition: border-color .15s, box-shadow .15s; }
+input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(167, 139, 250, .22); }
+.auth-card { background: linear-gradient(180deg, rgba(24, 30, 58, .85), rgba(14, 18, 38, .95)); box-shadow: var(--shadow); border-radius: 24px; }
+.pill { background: rgba(167, 139, 250, .18); color: #ddd6fe; }
+.notice { background: rgba(99, 102, 241, .12); border-color: rgba(129, 140, 248, .4); }
+.msg.in span { background: #1e2547; }
+.msg.out span { box-shadow: 0 4px 14px rgba(99, 102, 241, .35); }
+.dialog { background: var(--panel); box-shadow: 0 24px 70px rgba(0, 0, 0, .6); border-radius: 22px; }
+.seg input:checked + span { background: linear-gradient(135deg, rgba(168, 85, 247, .5), rgba(56, 189, 248, .35)); }
+.drop-inner { background: rgba(7, 9, 19, .6); border-color: #3b4580; }
+.song { background: linear-gradient(135deg, rgba(168, 85, 247, .2), rgba(56, 189, 248, .12)); border-color: rgba(129, 140, 248, .4); }
+.toast { border-radius: 14px; }
+.stories .ring { box-shadow: 0 4px 16px rgba(168, 85, 247, .3); }
+.tile { border-radius: 8px; }
+.tile img, .tile video { transition: transform .25s; }
+.tile:hover img, .tile:hover video { transform: scale(1.05); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #2b3466; border-radius: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+@media (max-width: 720px) {
+  .card { border-radius: 0; box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation-duration: .01ms !important; }
+}
+
+/* lives */
+.live-overlay { background: rgba(5, 6, 16, .88); backdrop-filter: blur(8px); }
+.live-box { border: 1px solid var(--line); border-radius: 20px; background: var(--panel); box-shadow: var(--shadow); }
+.live-flag { background: linear-gradient(135deg, #fb4f7b, #f43f5e); color: #fff; border-radius: 8px; padding: 2px 8px; font-weight: 800; letter-spacing: .06em; }
+.live-tile { border-radius: 14px; overflow: hidden; }
